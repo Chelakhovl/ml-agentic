@@ -204,6 +204,47 @@ def test_non_promote_decision_not_further_downgraded_by_baseline(tmp_path: Path)
     assert result.decision == ModelDecision.NEED_LABEL_REVIEW
 
 
+@pytest.mark.parametrize(
+    "baseline_data",
+    [None, "{broken", "[]", '{"metrics": {"precision": 0.9}}',
+     '{"success": false, "metrics": {"map50": 0.5}}', '{"metrics": {"map50": "NaN"}}'],
+    ids=["no-path", "corrupt", "wrong-type", "no-map50", "failed-eval", "non-finite"],
+)
+def test_required_baseline_requires_valid_evidence(
+    tmp_path: Path, baseline_data: str | None
+) -> None:
+    candidate = _write_eval_report(tmp_path / "candidate.json")
+    policy = tmp_path / "policy.yaml"
+    policy.write_text("require_improvement_over_baseline: true\n", encoding="utf-8")
+    baseline = tmp_path / "baseline.json"
+    if baseline_data is not None:
+        baseline.write_text(baseline_data, encoding="utf-8")
+
+    result = ModelDecider().decide(
+        ModelDecisionInput(
+            evaluation_report_path=candidate,
+            promotion_policy_path=str(policy),
+            baseline_report_path=str(baseline) if baseline_data is not None else None,
+        )
+    )
+
+    assert result.decision == ModelDecision.NEED_MORE_DATA
+    assert result.map50_improvement is None
+    assert any("baseline" in check.lower() for check in result.failed_checks)
+
+
+def test_missing_candidate_metric_cannot_use_a_default(tmp_path: Path) -> None:
+    report = tmp_path / "candidate.json"
+    data = json.loads(Path(_write_eval_report(report)).read_text(encoding="utf-8"))
+    del data["metrics"]["recall"]
+    report.write_text(json.dumps(data), encoding="utf-8")
+
+    result = ModelDecider().decide(ModelDecisionInput(evaluation_report_path=str(report)))
+
+    assert result.decision == ModelDecision.NEED_MORE_DATA
+    assert any("candidate metrics" in check for check in result.failed_checks)
+
+
 # ── 9-11. Model size budget ────────────────────────────────────────────────────
 
 
@@ -248,7 +289,8 @@ def test_model_path_missing_on_disk_records_reason(tmp_path: Path) -> None:
     )
 
     assert result.success is True
-    assert any("not found" in r for r in result.reasons)
+    assert result.decision == ModelDecision.NEED_MORE_DATA
+    assert any("not found" in check for check in result.failed_checks)
 
 
 # ── 12-13. Latency budget ──────────────────────────────────────────────────────
@@ -286,6 +328,26 @@ def test_latency_over_budget_downgrades_promote(tmp_path: Path) -> None:
 
     assert result.decision == ModelDecision.RETRAIN
     assert any("Measured latency" in r for r in result.reasons)
+
+
+@pytest.mark.parametrize("latency", [None, float("nan"), float("inf"), -1.0, 0.0])
+def test_configured_latency_budget_requires_measurement(
+    tmp_path: Path, latency: float | None
+) -> None:
+    report = _write_eval_report(tmp_path / "eval.json")
+    cfg = tmp_path / "eval_cfg.yaml"
+    cfg.write_text("runtime:\n  max_latency_ms: 40\n", encoding="utf-8")
+
+    result = ModelDecider().decide(
+        ModelDecisionInput(
+            evaluation_report_path=report,
+            evaluation_config_path=str(cfg),
+            measured_latency_ms=latency,
+        )
+    )
+
+    assert result.decision == ModelDecision.NEED_MORE_DATA
+    assert any("measured latency" in check for check in result.failed_checks)
 
 
 # ── 14. No optional config at all ─────────────────────────────────────────────
