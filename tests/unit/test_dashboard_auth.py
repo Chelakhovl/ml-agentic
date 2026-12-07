@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import base64
+from unittest.mock import Mock
 
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
@@ -210,45 +212,42 @@ class TestOidcImportGuard:
 
 
 class TestServeCliFlags:
-    def test_require_auth_flag_exits_nonzero_when_no_auth(self):
-        from typer.testing import CliRunner  # noqa: PLC0415
+    @pytest.fixture(autouse=True)
+    def isolate_serve(self, monkeypatch):
+        for name in (
+            "DASHBOARD_PASSWORD",
+            "DASHBOARD_API_KEY",
+            "DASHBOARD_OIDC_ISSUER",
+            "DASHBOARD_OIDC_CLIENT_ID",
+        ):
+            monkeypatch.delenv(name, raising=False)
 
-        from agentic_mlops.cli.main import app  # noqa: PLC0415
+        server = Mock()
+        monkeypatch.setattr(uvicorn, "run", server)
+        return server
 
-        runner = CliRunner()
-        result = runner.invoke(
-            app,
-            [
-                "serve",
-                "--require-auth",
-                "--port",
-                "9999",
-            ],
+    def test_require_auth_flag_exits_nonzero_when_no_auth(self, isolate_serve):
+        from typer.testing import CliRunner
+
+        from agentic_mlops.cli.main import app
+
+        result = CliRunner().invoke(app, ["serve", "--require-auth"])
+        assert result.exit_code == 1
+        assert "Dashboard startup failed" in result.output
+        isolate_serve.assert_not_called()
+
+    def test_api_key_envvar_accepted(self, isolate_serve, tmp_path):
+        from typer.testing import CliRunner
+
+        from agentic_mlops.cli.main import app
+
+        result = CliRunner(env={"DASHBOARD_API_KEY": "testkey"}).invoke(
+            app, ["serve", "--require-auth", "--runs-dir", str(tmp_path)]
         )
-        assert result.exit_code != 0
-        assert "require-auth" in (result.output or "").lower() or result.exit_code == 1
-
-    def test_api_key_envvar_accepted(self):
-
-        from typer.testing import CliRunner  # noqa: PLC0415
-
-        from agentic_mlops.cli.main import app  # noqa: PLC0415
-
-        runner = CliRunner(env={"DASHBOARD_API_KEY": "testkey"})
-        # We just verify the command parses without --api-key explicitly.
-        # Invoking with require-auth + the env var should not error at arg parsing.
-        # (It will still fail because uvicorn isn't being run, but the error
-        # won't be about the flag being unknown.)
-        result = runner.invoke(
-            app,
-            [
-                "serve",
-                "--require-auth",
-                "--port",
-                "19999",
-                "--host",
-                "127.0.0.1",
-            ],
-        )
-        # Should NOT say "No such option" — the flag is recognised.
-        assert "no such option" not in (result.output or "").lower()
+        assert result.exit_code == 0, result.output
+        isolate_serve.assert_called_once()
+        with TestClient(isolate_serve.call_args.args[0]) as client:
+            assert client.get("/api/me").status_code == 401
+            response = client.get("/api/me", headers={"X-API-Key": "testkey"})
+            assert response.status_code == 200
+            assert response.json()["actor"] == "api-key"

@@ -41,7 +41,8 @@ fail_on_warnings: false
 # training_approver: jane.doe
 
 # ── training ─────────────────────────────────────────────────────────────
-training_config_path: configs/training.yaml
+# Copy the training example and update this path for a real experiment.
+training_config_path: configs/training.example.yaml
 # training_runner: local-yolo   # fake (dry_run) | local-yolo | azure-ml
 
 # ── evaluation ───────────────────────────────────────────────────────────
