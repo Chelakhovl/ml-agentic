@@ -490,6 +490,45 @@ Dashboard features:
 
 ---
 
+### Local browser training (opt-in pilot)
+
+On Linux or macOS, install `pip install -e ".[web,vision]"` and install
+Ultralytics (including a PyTorch build for your machine). Prepare a YOLO
+dataset and trusted model/training and promotion-policy YAML files. Define
+a catalog outside the repository; relative paths resolve from the catalog:
+
+```yaml
+Workshop dataset:
+  dataset_path: ./prepared
+  data_yaml: ./prepared/data.yaml
+  training_config: ./training.yaml
+  promotion_policy: ./promotion_policy.yaml
+```
+
+Start these once, from separate shells on the same host, using the same
+absolute runs directory:
+
+```bash
+# Set DASHBOARD_PASSWORD securely in the dashboard process environment.
+agentic-mlops serve --runs-dir "$HOME/mlops-runs" --training-catalog /path/to/catalog.yaml
+agentic-mlops training-worker --runs-dir "$HOME/mlops-runs"
+```
+
+Open **Local training** in the dashboard, select a profile, and start the run.
+The worker validates the dataset, trains, evaluates and applies the promotion
+policy before offering a manual approve/reject decision. The job page shows
+step progress, metrics and a link to the audit log. Approval records the
+decision only; this pilot does not register or deploy models.
+
+The dashboard and worker share a local SQLite queue and the run directory.
+Queued work survives a dashboard restart. If the worker stops mid-run, its next
+start marks the job interrupted instead of automatically retraining it.
+The pilot is loopback-only, uses Basic Auth for one trusted operator, and
+expects trusted, stable local datasets and configs. Do not expose it publicly,
+share the runs directory over a network filesystem, or modify browser-managed
+runs from the CLI. Browser uploads, multiple operators, per-epoch progress,
+automatic retry and distributed workers are outside this pilot.
+
 ## Annotation / Pseudo-labeling
 
 `AnnotationAgent` (`agents/annotation.py`) runs an approved YOLO model over unlabeled images
