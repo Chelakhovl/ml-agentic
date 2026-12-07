@@ -60,3 +60,31 @@ jobs:
 
       - name: Run fake-mode end-to-end smoke test
         run: python .github/scripts/smoke_workflow.py "$RUNNER_TEMP/mlops-smoke"
+
+  wheel:
+    name: Dashboard from installed wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Build, install and test the wheel
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/wheel-dashboard.XXXXXX")"
+          python -m pip install "build>=1.2"
+          python -m build --outdir "$scratch/dist"
+          python -m venv "$scratch/venv"
+          wheels=("$scratch"/dist/*.whl)
+          "$scratch/venv/bin/python" -m pip install "${wheels[0]}[web]"
+          cd "$scratch"
+          "$scratch/venv/bin/python" -I "$GITHUB_WORKSPACE/.github/scripts/smoke_wheel_dashboard.py"
