@@ -64,7 +64,7 @@ def main() -> None:
     workflow_id = "ci_smoke"
     runs_dir = workspace / "runs"
     subprocess.run(["agentic-mlops", "lint-config", str(config), "--strict"], check=True)
-    subprocess.run(
+    result = subprocess.run(
         [
             "agentic-mlops",
             "run-workflow",
@@ -74,9 +74,16 @@ def main() -> None:
             workflow_id,
             "--runs-dir",
             str(runs_dir),
+            "--format",
+            "json",
         ],
         check=True,
+        stdout=subprocess.PIPE,
+        text=True,
     )
+    payload = json.loads(result.stdout)
+    if not payload.get("success") or payload.get("status") != "completed":
+        raise SystemExit(f"Unexpected JSON result: {payload}")
     state = json.loads((runs_dir / workflow_id / "state.json").read_text(encoding="utf-8"))
     if state["status"] != "completed":
         raise SystemExit(f"Smoke workflow did not complete: {state['status']}")
