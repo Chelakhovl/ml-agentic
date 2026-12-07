@@ -519,6 +519,89 @@ def test_model_decision_output_written_and_correct(tmp_path: Path) -> None:
     assert data.get("decision") is not None
 
 
+@pytest.mark.parametrize(
+    ("latency", "expected_decision", "expected_status"),
+    [
+        (None, "need_more_data", OrchestratorStatus.BLOCKED),
+        (55.0, "retrain", OrchestratorStatus.BLOCKED),
+        (20.0, "promote", OrchestratorStatus.PENDING_APPROVAL),
+    ],
+)
+def test_model_decision_controls_approval(
+    tmp_path: Path,
+    latency: float | None,
+    expected_decision: str,
+    expected_status: OrchestratorStatus,
+) -> None:
+    policy = tmp_path / "decision_policy.yaml"
+    policy.write_text(
+        "thresholds: {map50_min: 0, map50_95_min: 0, precision_min: 0, recall_min: 0}\n",
+        encoding="utf-8",
+    )
+    evaluation = tmp_path / "evaluation.yaml"
+    evaluation.write_text("runtime: {max_latency_ms: 40}\n", encoding="utf-8")
+    inp = _base_input(
+        tmp_path,
+        steps=["dataset_validation", "training", "evaluation", "model_decision", "approval"],
+        promotion_policy_path=str(policy),
+        evaluation_config_path=str(evaluation),
+        measured_latency_ms=latency,
+    )
+
+    result = OrchestratorWorkflow().run(inp)
+
+    run_dir = Path(inp.runs_dir) / inp.workflow_id
+    report = run_dir / "artifacts" / "model_decision" / "decision_report.json"
+    assert json.loads(report.read_text(encoding="utf-8"))["decision"] == expected_decision
+    assert result.status == expected_status, result.message
+    assert not (run_dir / "artifacts" / "approval" / "approval_decision.json").exists()
+    if expected_status == OrchestratorStatus.BLOCKED:
+        assert not result.pending_approval_id
+        assert any("requires model_decision=promote" in error for error in result.errors)
+    else:
+        assert result.pending_approval_id
+
+
+@pytest.mark.parametrize("baseline_source", ["unreadable", "auto"])
+def test_required_baseline_controls_approval(tmp_path: Path, baseline_source: str) -> None:
+    policy = tmp_path / "decision_policy.yaml"
+    policy.write_text(
+        "thresholds: {map50_min: 0, map50_95_min: 0, precision_min: 0, recall_min: 0}\n"
+        "require_improvement_over_baseline: true\n",
+        encoding="utf-8",
+    )
+    inp = _base_input(
+        tmp_path,
+        steps=["dataset_validation", "training", "evaluation", "model_decision", "approval"],
+        promotion_policy_path=str(policy),
+        baseline_report_path=(
+            str(tmp_path / "missing.json") if baseline_source == "unreadable" else None
+        ),
+        auto_baseline=baseline_source == "auto",
+        approval_action=(
+            ApprovalAction.APPROVE_MODEL if baseline_source == "unreadable" else None
+        ),
+        force_approve=baseline_source == "unreadable",
+    )
+    if baseline_source == "auto":
+        version = Path(inp.registry_dir) / "prior-model" / "versions" / "1"
+        version.mkdir(parents=True)
+        (version / "lineage.json").write_text('{"map50": 0.1}', encoding="utf-8")
+
+    result = OrchestratorWorkflow().run(inp)
+
+    run_dir = Path(inp.runs_dir) / inp.workflow_id
+    report = run_dir / "artifacts" / "model_decision" / "decision_report.json"
+    decision = json.loads(report.read_text(encoding="utf-8"))["decision"]
+    if baseline_source == "unreadable":
+        assert result.status == OrchestratorStatus.BLOCKED
+        assert decision == "need_more_data"
+    else:
+        assert result.status == OrchestratorStatus.PENDING_APPROVAL, result.message
+        assert decision == "promote"
+    assert not (run_dir / "artifacts" / "approval" / "approval_decision.json").exists()
+
+
 # ── 13. state.json contains schema_version after a real run ──────────────────
 
 

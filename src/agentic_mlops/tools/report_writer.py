@@ -91,6 +91,7 @@ class ReportWriter:
 
         payload: dict[str, Any] = {
             "generated_at": datetime.now(tz=UTC).isoformat(),
+            "success": output.success,
             "mode": output.mode,
             "runner": output.runner,
             "model_path": output.model_path,

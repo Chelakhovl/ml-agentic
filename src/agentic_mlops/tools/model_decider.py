@@ -6,14 +6,18 @@ does not recompute them) and maps its 7-way EvaluationRecommendation onto the sp
 5-way ModelDecision. It then adds two checks that exist nowhere else in this
 codebase: baseline comparison and runtime (model size / latency) budgets — both
 promote a candidate only if it also beats its baseline and fits its deployment
-budget, downgrading PROMOTE to RETRAIN otherwise. Never approves anything itself —
+budget. A failed check can downgrade PROMOTE to RETRAIN; missing evidence
+results in NEED_MORE_DATA. Never approves anything itself —
 that stays HumanApprovalAgent's job.
 """
 
 from __future__ import annotations
 
 import json
+from math import isfinite
 from pathlib import Path
+
+from pydantic import ValidationError
 
 from agentic_mlops.contracts.evaluation import EvaluationConfig, EvaluationMetrics
 from agentic_mlops.contracts.model_decision import (
@@ -25,6 +29,8 @@ from agentic_mlops.observability.logging import get_logger
 from agentic_mlops.workflows.policies import PromotionPolicy
 
 logger = get_logger(__name__)
+
+_METRIC_FIELDS = ("map50", "map50_95", "precision", "recall")
 
 _RECOMMENDATION_TO_DECISION: dict[str, ModelDecision] = {
     "promote_candidate": ModelDecision.PROMOTE,
@@ -43,10 +49,10 @@ class ModelDecider:
     def decide(self, inp: ModelDecisionInput) -> ModelDecisionOutput:
         try:
             eval_data = _load_json(inp.evaluation_report_path)
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             return _failed(f"Cannot read evaluation_report_path: {exc}")
 
-        eval_success = bool(eval_data.get("success", False))
+        eval_success = eval_data.get("success") is True
         eval_recommendation = eval_data.get("recommendation")
         metrics = _parse_metrics(eval_data.get("metrics"))
         passed_checks: list[str] = list(eval_data.get("passed_checks", []))
@@ -66,74 +72,94 @@ class ModelDecider:
 
         decision = _RECOMMENDATION_TO_DECISION.get(eval_recommendation, ModelDecision.RETRAIN)
         reasons: list[str] = list(failed_checks)
+        missing_checks: list[str] = []
+        if not _has_metrics(metrics, *_METRIC_FIELDS):
+            missing_checks.append("Evaluation report is missing valid candidate metrics.")
 
         policy: PromotionPolicy | None = None
         if inp.promotion_policy_path:
             policy = PromotionPolicy.from_yaml(inp.promotion_policy_path)
 
+        baseline_required = policy is not None and policy.require_improvement_over_baseline
         baseline_metrics: EvaluationMetrics | None = None
         map50_improvement: float | None = None
-        if inp.baseline_report_path and metrics is not None:
+        baseline_issue = "Baseline report was not supplied."
+        if inp.baseline_report_path:
             try:
                 baseline_data = _load_json(inp.baseline_report_path)
                 baseline_metrics = _parse_metrics(baseline_data.get("metrics"))
-            except (OSError, json.JSONDecodeError) as exc:
-                reasons.append(f"Cannot read baseline_report_path: {exc}")
-                baseline_metrics = None
+                if baseline_data.get("success") is False:
+                    baseline_issue = "Baseline evaluation did not succeed."
+                    baseline_metrics = None
+                elif not _has_metrics(baseline_metrics, "map50"):
+                    baseline_issue = "Baseline report is missing valid mAP50."
+                    baseline_metrics = None
+            except (OSError, ValueError) as exc:
+                baseline_issue = f"Cannot read baseline_report_path: {exc}"
 
-            if baseline_metrics is not None:
-                map50_improvement = metrics.map50 - baseline_metrics.map50
-                if policy is not None and policy.require_improvement_over_baseline:
-                    if map50_improvement < policy.baseline_improvement_min_map50:
-                        reasons.append(
-                            f"mAP50 improvement over baseline {map50_improvement:+.4f} "
-                            f"is below required {policy.baseline_improvement_min_map50:.4f}"
-                        )
-                        decision = _downgrade_promote(decision)
-                    else:
-                        passed_checks.append(
-                            f"mAP50 improved {map50_improvement:+.4f} over baseline "
-                            f"(required >= {policy.baseline_improvement_min_map50:.4f})"
-                        )
+        if baseline_metrics is None:
+            if baseline_required:
+                missing_checks.append(baseline_issue)
+            elif inp.baseline_report_path:
+                reasons.append(baseline_issue)
+        elif _has_metrics(metrics, "map50"):
+            assert metrics is not None
+            map50_improvement = metrics.map50 - baseline_metrics.map50
+            if policy is not None and baseline_required:
+                minimum = policy.baseline_improvement_min_map50
+                if map50_improvement < minimum:
+                    reasons.append(
+                        f"mAP50 improvement over baseline {map50_improvement:+.4f} "
+                        f"is below required {minimum:.4f}"
+                    )
+                    decision = _downgrade_promote(decision)
+                else:
+                    passed_checks.append(
+                        f"mAP50 improved {map50_improvement:+.4f} over baseline "
+                        f"(required >= {minimum:.4f})"
+                    )
 
         runtime_cfg = None
         if inp.evaluation_config_path:
             runtime_cfg = EvaluationConfig.from_yaml(inp.evaluation_config_path).runtime
 
         model_size_mb: float | None = None
-        model_path = eval_data.get("model_path")
-        if model_path and runtime_cfg and runtime_cfg.max_model_size_mb is not None:
-            p = Path(model_path)
-            if p.exists():
-                model_size_mb = p.stat().st_size / (1024 * 1024)
-                if model_size_mb > runtime_cfg.max_model_size_mb:
-                    reasons.append(
-                        f"Model size {model_size_mb:.1f}MB exceeds max "
-                        f"{runtime_cfg.max_model_size_mb:.1f}MB"
-                    )
+        if runtime_cfg and runtime_cfg.max_model_size_mb is not None:
+            max_size = runtime_cfg.max_model_size_mb
+            model_path = eval_data.get("model_path")
+            if not isinstance(model_path, str) or not model_path:
+                missing_checks.append("Model path is required to check model size.")
+            else:
+                try:
+                    path = Path(model_path)
+                    if path.is_file() and (size := path.stat().st_size) > 0:
+                        model_size_mb = size / (1024 * 1024)
+                except (OSError, ValueError):
+                    pass
+                if model_size_mb is None:
+                    missing_checks.append(f"Model file not found or unusable: {model_path}")
+                elif model_size_mb > max_size:
+                    reasons.append(f"Model size {model_size_mb:.1f}MB exceeds max {max_size:.1f}MB")
                     decision = _downgrade_promote(decision)
                 else:
-                    passed_checks.append(
-                        f"Model size {model_size_mb:.1f}MB <= {runtime_cfg.max_model_size_mb:.1f}MB"
-                    )
-            else:
-                reasons.append(f"model_path '{model_path}' not found — cannot check model size")
+                    passed_checks.append(f"Model size {model_size_mb:.1f}MB <= {max_size:.1f}MB")
 
-        if (
-            inp.measured_latency_ms is not None
-            and runtime_cfg is not None
-            and runtime_cfg.max_latency_ms is not None
-        ):
-            if inp.measured_latency_ms > runtime_cfg.max_latency_ms:
-                reasons.append(
-                    f"Measured latency {inp.measured_latency_ms:.1f}ms exceeds max "
-                    f"{runtime_cfg.max_latency_ms:.1f}ms"
-                )
+        if runtime_cfg and runtime_cfg.max_latency_ms is not None:
+            max_latency = runtime_cfg.max_latency_ms
+            latency = inp.measured_latency_ms
+            if latency is None or not isfinite(latency) or latency <= 0:
+                missing_checks.append("A valid measured latency is required to check the budget.")
+            elif latency > max_latency:
+                reasons.append(f"Measured latency {latency:.1f}ms exceeds max {max_latency:.1f}ms")
                 decision = _downgrade_promote(decision)
             else:
-                passed_checks.append(
-                    f"Latency {inp.measured_latency_ms:.1f}ms <= {runtime_cfg.max_latency_ms:.1f}ms"
-                )
+                passed_checks.append(f"Latency {latency:.1f}ms <= {max_latency:.1f}ms")
+
+        if missing_checks:
+            reasons.extend(missing_checks)
+            failed_checks.extend(missing_checks)
+            if decision == ModelDecision.PROMOTE:
+                decision = ModelDecision.NEED_MORE_DATA
 
         if not reasons:
             reasons.append("All promotion checks passed.")
@@ -166,14 +192,28 @@ def _downgrade_promote(decision: ModelDecision) -> ModelDecision:
     return ModelDecision.RETRAIN if decision == ModelDecision.PROMOTE else decision
 
 
-def _parse_metrics(raw: dict | None) -> EvaluationMetrics | None:
-    if not raw:
+def _parse_metrics(raw: object) -> EvaluationMetrics | None:
+    if not isinstance(raw, dict) or not raw:
         return None
-    return EvaluationMetrics.model_validate(raw)
+    try:
+        return EvaluationMetrics.model_validate(raw)
+    except ValidationError:
+        return None
+
+
+def _has_metrics(metrics: EvaluationMetrics | None, *names: str) -> bool:
+    # EvaluationMetrics has zero defaults. They cannot stand in for missing evidence.
+    return metrics is not None and all(
+        name in metrics.model_fields_set and 0 <= getattr(metrics, name) <= 1
+        for name in names
+    )
 
 
 def _load_json(path: str) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object.")
+    return data
 
 
 def _failed(message: str) -> ModelDecisionOutput:
