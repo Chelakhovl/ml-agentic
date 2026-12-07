@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shlex
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -20,6 +21,7 @@ from fastapi.responses import (
 from agentic_mlops.contracts.orchestrator import DEFAULT_STEPS, PIPELINE_STEPS
 
 from . import reader
+from .training_queue import managed_run
 
 router = APIRouter()
 
@@ -298,7 +300,7 @@ async def new_workflow_submit(
     promotion_policy_path: Annotated[str, Form()] = "",
 ):
     workflow_id = workflow_id.strip()
-    if not reader.is_safe_path_id(workflow_id):
+    if not reader.is_safe_path_id(workflow_id) or workflow_id.startswith("web-"):
         return _render(
             request,
             "new_workflow.html",
@@ -333,8 +335,7 @@ async def new_workflow_submit(
         inp_kwargs["dataset_path"] = dataset_path.strip()
     if data_yaml_path.strip():
         inp_kwargs["data_yaml_path"] = data_yaml_path.strip()
-    if training_runner.strip():
-        inp_kwargs["training_runner"] = training_runner.strip()
+    inp_kwargs["training_runner"] = "fake" if is_dry else training_runner.strip()
     if approver.strip():
         inp_kwargs["approver"] = approver.strip()
     if approval_action.strip():
@@ -351,8 +352,8 @@ async def new_workflow_submit(
         # For real training, show CLI command — don't execute from web
         cli_cmd = (
             f"agentic-mlops run-workflow \\\n"
-            f"  --workflow-id {workflow_id} \\\n"
-            f"  --runs-dir {inp_kwargs['runs_dir']} \\\n"
+            f"  --workflow-id {shlex.quote(workflow_id)} \\\n"
+            f"  --runs-dir {shlex.quote(inp_kwargs['runs_dir'])} \\\n"
             f"  --config configs/orchestrator.yaml"
         )
         return _render(
@@ -416,6 +417,7 @@ async def workflow_detail(request: Request, workflow_id: str):
             "baseline_comparison": baseline_comparison,
             "risk_report": risk_report,
             "cost_report": cost_report,
+            "browser_managed": managed_run(_runs(request), workflow_id),
         },
     )
 
@@ -458,6 +460,8 @@ def _detect_gate(state: dict) -> str:
 
 @router.get("/approve/{workflow_id}", response_class=HTMLResponse)
 async def approve_form(request: Request, workflow_id: str):
+    if managed_run(_runs(request), workflow_id):
+        raise HTTPException(status_code=409, detail="Use the local training job's decision form.")
     state = reader.get_workflow(_runs(request), workflow_id)
     if state is None:
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' not found")
@@ -486,6 +490,8 @@ async def approve_submit(
     approver: Annotated[str, Form()] = "",
     comment: Annotated[str, Form()] = "",
 ):
+    if managed_run(_runs(request), workflow_id):
+        raise HTTPException(status_code=409, detail="Use the local training job's decision form.")
     state = reader.get_workflow(_runs(request), workflow_id)
     if state is None:
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' not found")
@@ -665,6 +671,8 @@ def _resume_workflow(
     """
     if not reader.is_safe_path_id(workflow_id):
         raise HTTPException(status_code=400, detail="Invalid workflow_id")
+    if managed_run(runs_dir, workflow_id):
+        raise HTTPException(status_code=409, detail="Use the local training job's decision form.")
     input_file = runs_dir / workflow_id / "input.json"
     if not input_file.exists():
         return RedirectResponse(
@@ -784,6 +792,8 @@ async def slack_approval_webhook(request: Request):
     if not reader.is_safe_path_id(workflow_id):
         raise HTTPException(status_code=400, detail="Invalid workflow_id in action value")
 
+    if managed_run(_runs(request), workflow_id):
+        raise HTTPException(status_code=409, detail="Use the local training job's decision form.")
     state = reader.get_workflow(_runs(request), workflow_id)
     if state is None:
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' not found")
@@ -896,6 +906,8 @@ async def teams_approval_webhook(request: Request):
     if not reader.is_safe_path_id(workflow_id):
         raise HTTPException(status_code=400, detail="Invalid workflow_id")
 
+    if managed_run(_runs(request), workflow_id):
+        raise HTTPException(status_code=409, detail="Use the local training job's decision form.")
     state = reader.get_workflow(_runs(request), workflow_id)
     if state is None:
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' not found")

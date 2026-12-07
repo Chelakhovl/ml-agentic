@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Training run · MLOps{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>{{ job.dataset }}</h1>
+  <p>{{ job.id }} · <strong>{{ job.status }}</strong></p>
+</div>
+{% if job.status == 'queued' %}
+<p class="alert alert-info">Waiting for the local training worker. A queued decision also waits here.</p>
+{% endif %}
+{% if job.detail %}<p class="alert alert-warning">{{ job.detail }}</p>{% endif %}
+{% if workflow %}
+<div class="card">
+  <div class="card-title">Pipeline progress</div>
+  <p>{{ workflow.current_state }} · {{ workflow.completed_steps | length }}/{{ workflow.steps | length }} steps</p>
+  <p><a href="/workflows/{{ job.id }}">Workflow steps and audit log</a></p>
+</div>
+{% endif %}
+{% if report and report.get('metrics') %}
+<div class="card">
+  <div class="card-title">Evaluation metrics</div>
+  {% set metrics = report.metrics %}
+  <p>mAP50: {{ metrics.get('map50') }} · Precision: {{ metrics.get('precision') }}
+     · Recall: {{ metrics.get('recall') }}</p>
+  {% if report.get('recommendation') %}<p>Recommendation: {{ report.recommendation }}</p>{% endif %}
+  {% if report.get('failed_checks') %}
+  <ul>{% for check in report.failed_checks %}<li>{{ check }}</li>{% endfor %}</ul>
+  {% endif %}
+</div>
+{% endif %}
+{% if job.status == 'pending_approval' %}
+<div class="card">
+  <div class="card-title">Human decision required</div>
+  <p>Approval records the decision. It does not deploy the model.</p>
+  <form method="post" action="/training/{{ job.id }}/decision">
+    <button class="btn btn-primary" name="action" value="approve_model">Approve model</button>
+    <button class="btn btn-secondary" name="action" value="reject_model">Reject model</button>
+  </form>
+</div>
+{% endif %}
+<p><a href="/training">Back to local training</a></p>
+{% endblock %}
+{% block scripts %}
+{% if job.status in ['queued', 'running'] %}
+<script>window.setTimeout(() => window.location.reload(), 3000);</script>
+{% endif %}
+{% endblock %}

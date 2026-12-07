@@ -25,7 +25,7 @@
 <div class="alert alert-warning">
   <strong>⏸ Approval Required</strong> — This workflow is paused at a human gate
   (<strong>{{ state.get('current_state','') }}</strong>).
-  <a href="/approve/{{ state.workflow_id }}" class="btn btn-sm btn-primary" style="margin-left:14px; vertical-align:middle">Submit Decision →</a>
+  <a href="{{ '/training/' if browser_managed else '/approve/' }}{{ state.workflow_id }}" class="btn btn-sm btn-primary" style="margin-left:14px; vertical-align:middle">Submit Decision →</a>
 </div>
 {% endif %}
 

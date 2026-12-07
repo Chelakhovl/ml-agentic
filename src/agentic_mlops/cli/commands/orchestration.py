@@ -197,6 +197,10 @@ def serve(
             "Also readable from DASHBOARD_OIDC_CLIENT_ID."
         ),
     ),
+    training_catalog: str = typer.Option(
+        "", "--training-catalog", envvar="DASHBOARD_TRAINING_CATALOG",
+        help="Opt-in catalog of trusted local training profiles; requires Basic Auth and loopback.",
+    ),
     require_auth: bool = typer.Option(
         False,
         "--require-auth/--no-require-auth",
@@ -217,6 +221,10 @@ def serve(
 
     from agentic_mlops.web.app import create_app
 
+    if training_catalog and (host not in {"127.0.0.1", "::1"} or api_key or oidc_issuer):
+        console.print("[red]Browser training requires a loopback host and Basic Auth only.[/red]")
+        raise typer.Exit(code=1)
+
     try:
         web_app = create_app(
             runs_dir=runs_dir,
@@ -230,8 +238,9 @@ def serve(
             oidc_issuer=oidc_issuer,
             oidc_client_id=oidc_client_id,
             require_auth=require_auth,
+            **({"training_catalog": training_catalog} if training_catalog else {}),
         )
-    except (RuntimeError, ImportError) as exc:
+    except (RuntimeError, ImportError, OSError, ValueError) as exc:
         console.print(f"[red]Dashboard startup failed: {exc}[/red]")
         raise typer.Exit(code=1) from None
 
@@ -356,3 +365,17 @@ def watch_workflow(
             _time.sleep(interval)
     except KeyboardInterrupt:
         console.print("\n[dim]Stopped.[/dim]")
+
+
+def training_worker(
+    runs_dir: str = typer.Option("runs", "--runs-dir", help="Same directory used by serve."),
+    once: bool = typer.Option(False, "--once", help="Process at most one queued job."),
+) -> None:
+    """Process opt-in local dashboard training jobs (Linux/macOS)."""
+    from agentic_mlops.web.training_queue import TrainingQueue
+
+    try:
+        TrainingQueue(Path(runs_dir)).run_worker(once=once)
+    except (ImportError, RuntimeError) as exc:
+        console.print(f"[red]Training worker could not start: {exc}[/red]")
+        raise typer.Exit(code=1) from None

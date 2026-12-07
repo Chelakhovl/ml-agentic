@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-header">
   <h1>New Workflow Run</h1>
-  <p>Configure and start a dry-run pipeline. For real training, use the CLI.</p>
+  <p>Configure and start a dry-run pipeline. For real training, {% if request.app.state.training_queue %}<a href="/training">use Local training</a>{% else %}use the CLI{% endif %}.</p>
 </div>
 
 {% if error %}
@@ -42,9 +42,11 @@
 
       <div class="form-group">
         <label>Run Mode</label>
+        <input type="hidden" name="dry_run" value="true" id="dry_run_value">
         <div class="toggle-group">
           <label class="toggle">
-            <input type="checkbox" name="dry_run" value="true" checked id="dry_run_toggle">
+            <input type="checkbox" checked id="dry_run_toggle"
+                   onchange="document.getElementById('dry_run_value').value = this.checked">
             <span class="toggle-slider"></span>
           </label>
           <span id="dry_run_label">Dry Run (no real training)</span>

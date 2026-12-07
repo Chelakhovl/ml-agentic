@@ -47,6 +47,7 @@ app.command("ingest-hard-samples")(deployment.ingest_hard_samples)
 # Orchestration commands
 app.command("run-workflow")(orchestration.run_workflow)
 app.command("serve")(orchestration.serve)
+app.command("training-worker")(orchestration.training_worker)
 app.command("watch")(orchestration.watch_workflow)
 
 # Registry commands

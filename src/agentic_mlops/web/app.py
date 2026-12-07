@@ -12,6 +12,9 @@ from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
 
 from .routes import router
+from .training_queue import TrainingQueue
+from .training_routes import load_catalog
+from .training_routes import router as training_router
 
 
 def create_app(
@@ -26,6 +29,7 @@ def create_app(
     oidc_issuer: str = "",
     oidc_client_id: str = "",
     require_auth: bool = False,
+    training_catalog: str = "",
 ) -> FastAPI:
     """Create and configure the FastAPI application.
 
@@ -220,6 +224,15 @@ def create_app(
     app.state.slack_signing_secret = slack_signing_secret or ""
     app.state.teams_signing_secret = teams_signing_secret or ""
 
+    app.state.training_catalog = {}
+    app.state.training_queue = None
+    if training_catalog:
+        if not dashboard_password or api_key or oidc_issuer:
+            raise RuntimeError("Browser training requires a Basic Auth operator password.")
+        app.state.training_catalog = load_catalog(Path(training_catalog))
+        app.state.training_queue = TrainingQueue(app.state.runs_dir)
+
     app.include_router(router)
+    app.include_router(training_router)
 
     return app

@@ -462,6 +462,11 @@
       <a href="/" class="{{ 'active' if request.url.path == '/' else '' }}">
         <span class="nav-icon">◈</span> Dashboard
       </a>
+      {% if request.app.state.training_queue %}
+      <a href="/training" class="{{ 'active' if request.url.path.startswith('/training') else '' }}">
+        <span class="nav-icon">▶</span> Local training
+      </a>
+      {% endif %}
       <a href="/workflows/new" class="{{ 'active' if request.url.path == '/workflows/new' else '' }}">
         <span class="nav-icon">＋</span> New Run
       </a>
