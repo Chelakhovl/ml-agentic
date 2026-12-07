@@ -43,7 +43,7 @@
 # validate:   installs the package and lints configs/orchestrator.example.yaml
 #             to catch broken configs before any cloud resource is touched.
 # deploy:     the existing deployment logic (local registry or Azure ML endpoint).
-# smoke-test: runs a full fake-mode run-mvp to verify the package still works
+# smoke-test: runs a full fake-mode workflow to verify the package still works
 #             after deploy (end-to-end, no real cloud calls).
 #
 # Triggered inputs
@@ -220,22 +220,16 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install agentic-mlops
-        run: pip install -e ".[dev]" --quiet
+      - name: Install smoke-test dependencies
+        run: pip install -e ".[vision]" --quiet
 
       - name: Run end-to-end fake-mode smoke test
-        run: |
-          agentic-mlops run-mvp \
-            --dataset-path tests/fixtures/sample_dataset \
-            --data-yaml tests/fixtures/sample_dataset/data.yaml \
-            --training-config configs/training.example.yaml \
-            --output-dir /tmp/ci_smoke_${{ github.run_id }} \
-            --dry-run --no-interactive --approval-action approve_model
+        run: python .github/scripts/smoke_workflow.py "$RUNNER_TEMP/mlops-smoke"
 
       - name: Upload smoke-test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: smoke-test-report-${{ github.run_id }}
-          path: /tmp/ci_smoke_${{ github.run_id }}/**/*.json
+          path: ${{ runner.temp }}/mlops-smoke/**/runs/**/*.json
           if-no-files-found: ignore

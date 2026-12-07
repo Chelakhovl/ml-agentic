@@ -10,6 +10,7 @@ jobs:
   test:
     name: Lint & Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     strategy:
@@ -28,10 +29,10 @@ jobs:
           cache: "pip"
 
       - name: Install dev dependencies
-        run: pip install -e ".[dev,vision,web]" --quiet
+        run: pip install -e ".[dev,vision,web,mlflow]" --quiet
 
       - name: Lint
-        run: ruff check src tests
+        run: ruff check src tests .github/scripts
 
       - name: Run unit tests with coverage
         run: pytest tests/unit -v --tb=short --cov=agentic_mlops --cov-report=term-missing:skip-covered --cov-fail-under=80
@@ -40,6 +41,7 @@ jobs:
   smoke:
     name: Smoke test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [test]
     if: success()
 
@@ -53,22 +55,8 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install dev dependencies
-        run: pip install -e ".[dev]" --quiet
-
-      - name: Create minimal fixture dataset
-        run: |
-          mkdir -p /tmp/smoke_dataset/{images/{train,val},labels/{train,val}}
-          echo "path: /tmp/smoke_dataset" > /tmp/smoke_dataset/data.yaml
-          echo "train: images/train" >> /tmp/smoke_dataset/data.yaml
-          echo "val: images/val" >> /tmp/smoke_dataset/data.yaml
-          echo "nc: 1" >> /tmp/smoke_dataset/data.yaml
-          echo "names: [defect]" >> /tmp/smoke_dataset/data.yaml
+      - name: Install smoke-test dependencies
+        run: pip install -e ".[vision]" --quiet
 
       - name: Run fake-mode end-to-end smoke test
-        if: success()
-        run: |
-          agentic-mlops run-workflow \
-            --workflow-id ci_smoke_${{ github.run_id }} \
-            --config configs/orchestrator.example.yaml \
-            --runs-dir /tmp/smoke_runs
+        run: python .github/scripts/smoke_workflow.py "$RUNNER_TEMP/mlops-smoke"
