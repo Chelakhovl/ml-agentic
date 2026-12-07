@@ -15,6 +15,7 @@ from .._shared import (
     _print_label_qa_result,
     _print_validation_result,
     console,
+    emit_json,
 )
 
 
@@ -47,7 +48,7 @@ def validate_dataset(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_validation_result(result)
 
@@ -103,7 +104,7 @@ def data_intake(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_data_intake_result(result)
 
@@ -204,7 +205,7 @@ def structure_dataset(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_dataset_structuring_result(result)
 
@@ -268,7 +269,7 @@ def pseudo_label(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_annotation_result(result)
 
@@ -317,7 +318,7 @@ def label_qa(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_label_qa_result(result)
 
@@ -417,7 +418,7 @@ def version_dataset(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_dataset_versioning_result(result)
 

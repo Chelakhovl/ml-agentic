@@ -7,7 +7,7 @@ from pathlib import Path
 
 import typer
 
-from .._shared import OutputFormat, _print_model_decision_result, console
+from .._shared import OutputFormat, _print_model_decision_result, console, emit_json
 
 
 def model_decision(
@@ -93,7 +93,7 @@ def model_decision(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_model_decision_result(result)
 
@@ -173,7 +173,7 @@ def doctor(
     )
 
     if format == OutputFormat.json:
-        print(report.model_dump_json(indent=2))
+        emit_json(report.model_dump_json(indent=2))
         if report.overall_status == CheckStatus.ERROR:
             raise typer.Exit(code=1)
         return
@@ -248,7 +248,7 @@ def status(
             r for r in mon_reports if r.get("recommended_action", "no_action") != "no_action"
         ]
         pending = [w for w in workflows if w.get("status") == "pending_approval"]
-        print(
+        emit_json(
             _json_mod.dumps(
                 {
                     "workflows": {
@@ -430,7 +430,7 @@ def show_state(
     if format == OutputFormat.json:
         if workflow_id is None:
             ids = inspector.list_workflows(runs_dir)
-            print(_json_mod.dumps({"workflow_ids": ids}, indent=2))
+            emit_json(_json_mod.dumps({"workflow_ids": ids}, indent=2))
         else:
             snap = inspector.inspect(runs_dir, workflow_id, max_audit_events=audit_lines)
             if snap is None:
@@ -441,7 +441,7 @@ def show_state(
             snap_dict = dataclasses.asdict(snap)
             snap_dict["state_path"] = str(snap_dict["state_path"])
             snap_dict["audit_log_path"] = str(snap_dict["audit_log_path"])
-            print(_json_mod.dumps(snap_dict, indent=2, default=str))
+            emit_json(_json_mod.dumps(snap_dict, indent=2, default=str))
         return
 
     if workflow_id is None:
@@ -573,7 +573,7 @@ def diff_runs(
     if format == OutputFormat.json:
         diff_dict = _dc.asdict(diff)
         diff_dict["has_changes"] = diff.has_changes
-        print(_json_mod.dumps(diff_dict, indent=2, default=str))
+        emit_json(_json_mod.dumps(diff_dict, indent=2, default=str))
         return
 
     _STATUS_COLOUR = {
@@ -1004,7 +1004,7 @@ def cost_report(
     out_path.write_text(_json.dumps(summary.model_dump(), indent=2), encoding="utf-8")
 
     if format == OutputFormat.json:
-        print(_json.dumps(summary.model_dump(), indent=2))
+        emit_json(_json.dumps(summary.model_dump(), indent=2))
         return
 
     # Print table
@@ -1071,7 +1071,7 @@ def diff_configs(
     changed = sorted(k for k in keys_a & keys_b if flat_a[k] != flat_b[k])
 
     if format == OutputFormat.json:
-        print(
+        emit_json(
             _json_mod.dumps(
                 {
                     "config_a": config_a,

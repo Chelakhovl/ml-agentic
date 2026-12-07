@@ -12,6 +12,7 @@ from .._shared import (
     _print_orchestrator_result,
     _resolve_mlflow,
     console,
+    emit_json,
 )
 
 
@@ -107,7 +108,7 @@ def run_workflow(
     ).run(inp)
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_orchestrator_result(result)
 

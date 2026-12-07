@@ -6,7 +6,7 @@ from pathlib import Path
 
 import typer
 
-from .._shared import OutputFormat, console
+from .._shared import OutputFormat, console, emit_json
 
 
 def compare_models(
@@ -100,7 +100,7 @@ def compare_models(
     if format == OutputFormat.json:
         import json as _json  # noqa: PLC0415
 
-        print(_json.dumps(result.model_dump(), indent=2, default=str))
+        emit_json(_json.dumps(result.model_dump(), indent=2, default=str))
         if not result.success:
             raise typer.Exit(code=1)
         return

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -156,13 +157,16 @@ class TestDockerClient:
             ["docker", "build", "-t", "myacr.azurecr.io/model:v1", "."],
             cwd=str(tmp_path),
             check=True,
+            stdout=sys.stderr,
         )
 
     def test_push_calls_subprocess(self):
         with patch("subprocess.run") as mock:
             mock.return_value = MagicMock(returncode=0)
             DockerClient().push("myacr.azurecr.io/model:v1")
-        mock.assert_called_once_with(["docker", "push", "myacr.azurecr.io/model:v1"], check=True)
+        mock.assert_called_once_with(
+            ["docker", "push", "myacr.azurecr.io/model:v1"], check=True, stdout=sys.stderr
+        )
 
     def test_build_raises_on_failure(self, tmp_path):
         with patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "docker")):
@@ -186,6 +190,7 @@ class TestAksClient:
             ["kubectl", "apply", "-f", "-"],
             input=manifest.encode(),
             check=True,
+            stdout=sys.stderr,
         )
 
     def test_apply_includes_kubeconfig(self):

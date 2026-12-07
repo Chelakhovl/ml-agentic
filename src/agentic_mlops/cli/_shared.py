@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import enum
+import sys
+from contextlib import redirect_stdout
+from contextvars import ContextVar
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TextIO
 
+import click
 import typer
 from rich.console import Console
 from rich.table import Table
+from typer.core import TyperCommand
 
 if TYPE_CHECKING:
     from agentic_mlops.contracts.mlflow_config import MLflowConfig
@@ -21,6 +26,29 @@ console = Console()
 class OutputFormat(enum.StrEnum):
     text = "text"
     json = "json"
+
+
+_json_stdout: ContextVar[TextIO | None] = ContextVar("json_stdout", default=None)
+
+
+class OutputCommand(TyperCommand):
+    """Keep Python diagnostics/progress out of machine-readable stdout."""
+
+    def invoke(self, ctx: click.Context) -> object:
+        if ctx.params.get("format") != OutputFormat.json:
+            return super().invoke(ctx)
+
+        token = _json_stdout.set(sys.stdout)
+        try:
+            with redirect_stdout(sys.stderr):
+                return super().invoke(ctx)
+        finally:
+            _json_stdout.reset(token)
+
+
+def emit_json(payload: str) -> None:
+    """Write the serialized command result to the original stdout stream."""
+    print(payload, file=_json_stdout.get() or sys.stdout)
 
 
 # ── MLflow helpers ─────────────────────────────────────────────────────────────
