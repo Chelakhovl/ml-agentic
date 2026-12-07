@@ -1,0 +1,247 @@
+{
+  "calibration": [
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.03,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 1,
+      "labeled_defects": 164,
+      "missed_defects": 38,
+      "false_positives": 881
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.05,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 1,
+      "labeled_defects": 164,
+      "missed_defects": 44,
+      "false_positives": 524
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.075,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 1,
+      "labeled_defects": 164,
+      "missed_defects": 47,
+      "false_positives": 367
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.1,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 1,
+      "labeled_defects": 164,
+      "missed_defects": 57,
+      "false_positives": 287
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.125,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 1,
+      "labeled_defects": 164,
+      "missed_defects": 60,
+      "false_positives": 226
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.15,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 1,
+      "labeled_defects": 164,
+      "missed_defects": 63,
+      "false_positives": 186
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.175,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 1,
+      "labeled_defects": 164,
+      "missed_defects": 66,
+      "false_positives": 163
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.2,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 1,
+      "labeled_defects": 164,
+      "missed_defects": 69,
+      "false_positives": 128
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.25,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 1,
+      "labeled_defects": 164,
+      "missed_defects": 78,
+      "false_positives": 84
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.3,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 1,
+      "labeled_defects": 164,
+      "missed_defects": 87,
+      "false_positives": 57
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.4,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 0,
+      "labeled_defects": 164,
+      "missed_defects": 110,
+      "false_positives": 19
+    },
+    {
+      "schema_version": 1,
+      "dataset_id": "crack-seg-val-128",
+      "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+      "confidence": 0.5,
+      "match_iou": 0.5,
+      "images": 128,
+      "negative_images": 1,
+      "negative_images_with_detections": 0,
+      "labeled_defects": 164,
+      "missed_defects": 132,
+      "false_positives": 4
+    }
+  ],
+  "frozen_threshold": 0.2,
+  "external_holdout": {
+    "schema_version": 1,
+    "dataset_id": "nccd-pf-8215100-seed42-120x2",
+    "model_sha256": "cef2d2e0812818e3a640d7d3f1a27407dfa73cf2bab2808fcdf568387186113e",
+    "confidence": 0.2,
+    "match_iou": 0.5,
+    "images": 240,
+    "negative_images": 120,
+    "negative_images_with_detections": 7,
+    "labeled_defects": 120,
+    "missed_defects": 68,
+    "false_positives": 56
+  },
+  "external_latency": {
+    "weights": "last.pt",
+    "images": 240,
+    "boxes": 120,
+    "true_positives": 52,
+    "missed_defects": 68,
+    "miss_rate": 0.5666666666666667,
+    "false_positives": 56,
+    "confidence": 0.2,
+    "match_iou": 0.5,
+    "nms_iou": 0.7,
+    "imgsz": 256,
+    "p50_ms": 23.6188895,
+    "p95_ms": 40.1023774,
+    "latency_samples": 720,
+    "warmup_images": 12,
+    "cpu_threads": 2,
+    "platform": "x86_64"
+  },
+  "decisions": {
+    "external_policy": {
+      "decision": "retrain",
+      "passed_checks": [
+        "map50 0.3417 >= 0.2500",
+        "map50_95 0.1429 >= 0.0800",
+        "precision 0.5107 >= 0.2500",
+        "recall 0.4626 >= 0.2500",
+        "mAP50 improved +0.1027 over baseline (required >= 0.0200)",
+        "Latency 40.1ms <= 200.0ms",
+        "False positives per image 0.2333 <= 1.0000",
+        "Negative-image alert rate 0.0583 <= 0.1500"
+      ],
+      "failed_checks": [
+        "Miss rate 0.5667 exceeds 0.3000"
+      ],
+      "operating_point_policy": {
+        "dataset_id": "nccd-pf-8215100-seed42-120x2",
+        "confidence": 0.2,
+        "match_iou": 0.5,
+        "max_miss_rate": 0.3,
+        "max_false_positives_per_image": 1.0,
+        "max_negative_alert_rate": 0.15,
+        "min_labeled_defects": 100,
+        "min_negative_images": 100
+      },
+      "workflow_status": "blocked"
+    },
+    "missing_operating_point": {
+      "decision": "need_more_data",
+      "passed_checks": [
+        "map50 0.3417 >= 0.2500",
+        "map50_95 0.1429 >= 0.0800",
+        "precision 0.5107 >= 0.2500",
+        "recall 0.4626 >= 0.2500",
+        "mAP50 improved +0.1027 over baseline (required >= 0.0200)",
+        "Latency 40.1ms <= 200.0ms"
+      ],
+      "failed_checks": [
+        "Operating-point report is required."
+      ],
+      "operating_point_policy": {
+        "dataset_id": "nccd-pf-8215100-seed42-120x2",
+        "confidence": 0.2,
+        "match_iou": 0.5,
+        "max_miss_rate": 0.3,
+        "max_false_positives_per_image": 1.0,
+        "max_negative_alert_rate": 0.15,
+        "min_labeled_defects": 100,
+        "min_negative_images": 100
+      },
+      "workflow_status": "blocked"
+    }
+  }
+}

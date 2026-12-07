@@ -26,6 +26,7 @@ from agentic_mlops.contracts.model_decision import (
     ModelDecisionOutput,
 )
 from agentic_mlops.observability.logging import get_logger
+from agentic_mlops.tools.operating_point import assess_operating_point
 from agentic_mlops.workflows.policies import PromotionPolicy
 
 logger = get_logger(__name__)
@@ -119,9 +120,12 @@ class ModelDecider:
                         f"(required >= {minimum:.4f})"
                     )
 
-        runtime_cfg = None
-        if inp.evaluation_config_path:
-            runtime_cfg = EvaluationConfig.from_yaml(inp.evaluation_config_path).runtime
+        cfg = (
+            EvaluationConfig.from_yaml(inp.evaluation_config_path)
+            if inp.evaluation_config_path
+            else None
+        )
+        runtime_cfg = cfg.runtime if cfg else None
 
         model_size_mb: float | None = None
         if runtime_cfg and runtime_cfg.max_model_size_mb is not None:
@@ -155,6 +159,19 @@ class ModelDecider:
             else:
                 passed_checks.append(f"Latency {latency:.1f}ms <= {max_latency:.1f}ms")
 
+        operating_point = None
+        if cfg is not None and cfg.operating_point is not None:
+            assessment = assess_operating_point(
+                cfg.operating_point, inp.operating_point_report_path, eval_data.get("model_path")
+            )
+            operating_point = assessment.report
+            missing_checks.extend(assessment.missing)
+            passed_checks.extend(assessment.passed)
+            failed_checks.extend(assessment.failed)
+            reasons.extend(assessment.failed)
+            if assessment.failed:
+                decision = _downgrade_promote(decision)
+
         if missing_checks:
             reasons.extend(missing_checks)
             failed_checks.extend(missing_checks)
@@ -180,6 +197,8 @@ class ModelDecider:
             baseline_metrics=baseline_metrics,
             map50_improvement=map50_improvement,
             model_size_mb=model_size_mb,
+            operating_point=operating_point,
+            operating_point_policy=cfg.operating_point if cfg else None,
         )
 
 

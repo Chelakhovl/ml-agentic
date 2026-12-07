@@ -78,6 +78,11 @@ it still missed 53.1% of the labeled cracks at this operating point. No model wa
 [Reproduce the run and see the measurement method](examples/crack-promotion/README.md) ·
 [Measured results](examples/crack-promotion/results.json)
 
+A [follow-up external validation](examples/crack-promotion/README.md#operating-point-validation-on-a-separate-source)
+froze the confidence threshold at 0.20 before evaluating 240 independent images.
+The model missed 68/120 annotated crack regions, so the optional miss-rate gate
+blocked the workflow before approval.
+
 ---
 
 ## Full Pipeline

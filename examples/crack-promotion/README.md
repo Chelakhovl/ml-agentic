@@ -63,3 +63,60 @@ output/. Versions, hardware and timing conditions can change the numbers.
   eval.yaml sets the quality floors and latency budget; demo_policy.yaml
   requires improvement over baseline. reference_eval.yaml measures the old
   baseline with permissive thresholds, not as a candidate for release.
+
+## Operating-point validation on a separate source
+
+The 8-epoch checkpoint was reproduced with the same validation metrics as the
+original run. Calibration used only the 128 Crack-Seg validation images:
+select the threshold with the fewest missed boxes among options with at most
+one unmatched box per image. At 0.20, misses fell from 78/164 to 69/164 versus
+0.25; unmatched detections rose from 0.656 to 1.000 per image. Only one validation
+image had no labels, so that split is not suitable for estimating false alarms
+on clean surfaces.
+
+The frozen 0.20 threshold was then evaluated once on a separately sourced
+[NCCD-PF](https://zenodo.org/records/8215100) sample (CC BY 4.0): 120 images
+with nonempty masks and 120 with empty masks. Each nonempty mask produced one
+bounding region enclosing all its positive pixels. Sampling used seed 42 and
+excluded exact encoded-image duplicates from the original Crack-Seg archive.
+This is a balanced stress test, not an estimate of real-world defect prevalence.
+
+The model missed **68 of 120 annotated regions (56.7%)**, produced 56 unmatched
+detections across 240 images (0.233 per image), and alerted on **7 of 120 clean**
+images (5.8%). Warm CPU p95 was **40.1 ms** over 720 timed predictions.
+The detector failed the illustrative **30% maximum miss rate**; the orchestrator
+blocked the workflow before approval. Missing operating-point evidence also
+blocked the workflow. See [the measured decision](operating_point_results.json).
+
+### Reproduce the operating-point check
+
+Continue in the same scratch directory after the earlier run. The new
+evaluation config defines the dataset ID, frozen threshold, matching IoU,
+coverage minima, and budgets. The report binds the measured counts to the
+weights SHA-256. Configure these values for your own use case; the example
+limits are not production requirements.
+
+```bash
+curl -fL https://zenodo.org/records/8215100/files/NCCD-PF_Dataset.zip -o inputs/nccd.zip
+printf '718ca0c784db48aae62fc2fbc6c98680e9dcfe3c19c174279ec73a57138c5352  inputs/nccd.zip\n' | sha256sum -c
+.venv/bin/python "$demo/prepare_external.py" inputs/nccd.zip inputs/crack-seg.zip external
+weights=training/checkpoints/weights/last.pt
+.venv/bin/python "$demo/sweep.py" dataset val "$weights" crack-seg-val-128 calibration.json \
+  --confidence .03 .05 .075 .10 .125 .15 .175 .20 .25 .30 .40 .50
+.venv/bin/python "$demo/select_threshold.py" calibration.json
+.venv/bin/python "$demo/sweep.py" external test "$weights" nccd-pf-8215100-seed42-120x2 external.json \
+  --confidence .20
+.venv/bin/python "$demo/measure.py" external "$weights" latency.json --confidence .20
+ms="$(.venv/bin/python -c 'import json; print(json.load(open("latency.json"))["p95_ms"])')"
+.venv/bin/agentic-mlops model-decision output/candidate/evaluation_report.json \
+  --baseline-report output/reference/evaluation_report.json \
+  --evaluation-config "$demo/operating_point_eval.yaml" --promotion-policy "$demo/demo_policy.yaml" \
+  --operating-point-report external.json --measured-latency-ms "$ms" --output-dir output/external-decision
+.venv/bin/python "$demo/replay.py" output/candidate/evaluation_report.json \
+  output/reference/evaluation_report.json "$demo/demo_policy.yaml" "$demo/operating_point_eval.yaml" \
+  output/runs external_policy --latency "$ms" --operating-point-report external.json
+```
+
+For your own workflow, set the optional operating-point config plus the
+operating_point_report_path in orchestrator YAML and include the model_decision
+step. Runs without this config are unchanged.

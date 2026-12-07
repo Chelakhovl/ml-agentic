@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from .common import ModelFramework, ToolResult
+from .operating_point import OperatingPointPolicy
 
 
 class EvaluationMode(StrEnum):
@@ -71,6 +72,7 @@ class EvaluationConfig(BaseModel):
     metrics: EvaluationMetricsThresholds = Field(default_factory=EvaluationMetricsThresholds)
     critical_classes: dict[str, CriticalClassConfig] = Field(default_factory=dict)
     runtime: EvaluationRuntimeConfig = Field(default_factory=EvaluationRuntimeConfig)
+    operating_point: OperatingPointPolicy | None = None
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> EvaluationConfig:

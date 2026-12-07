@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from .common import ToolResult
 from .evaluation import EvaluationMetrics
+from .operating_point import OperatingPointPolicy, OperatingPointReport
 
 
 class ModelDecision(StrEnum):
@@ -33,6 +34,7 @@ class ModelDecisionInput(BaseModel):
     # This agent does not benchmark inference itself — pass an externally-measured
     # value (e.g. from a separate benchmarking step) to enable the latency check.
     measured_latency_ms: float | None = None
+    operating_point_report_path: str | None = None
 
 
 class ModelDecisionOutput(ToolResult):
@@ -44,5 +46,7 @@ class ModelDecisionOutput(ToolResult):
     baseline_metrics: EvaluationMetrics | None = None
     map50_improvement: float | None = None
     model_size_mb: float | None = None
+    operating_point: OperatingPointReport | None = None
+    operating_point_policy: OperatingPointPolicy | None = None
     decision_report_path: str | None = None
     required_approval_gate: str = "MODEL_APPROVAL"

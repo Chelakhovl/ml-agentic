@@ -150,6 +150,7 @@ class OrchestratorInput(BaseModel):
     # best registered model from registry_dir as the baseline after evaluation.
     auto_baseline: bool = False
     measured_latency_ms: float | None = None
+    operating_point_report_path: str | None = None
 
     # ── approval ─────────────────────────────────────────────────────────────
     approver: str | None = None
