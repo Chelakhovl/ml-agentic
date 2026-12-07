@@ -15,7 +15,7 @@ from agentic_mlops.agents.training import TrainingAgent
 from agentic_mlops.contracts.approvals import ApprovalAction, ApprovalInput, ApprovalStatus
 from agentic_mlops.contracts.azure_ml import AzureMLConfig
 from agentic_mlops.contracts.datasets import DatasetValidationInput
-from agentic_mlops.contracts.evaluation import EvaluationInput, EvaluationMode
+from agentic_mlops.contracts.evaluation import EvaluationConfig, EvaluationInput, EvaluationMode
 from agentic_mlops.contracts.mlflow_config import MLflowConfig
 from agentic_mlops.contracts.model_registry import ModelRegistrationInput, RegistryBackend
 from agentic_mlops.contracts.training import (
@@ -89,11 +89,17 @@ class MVPWorkflow:
 
         # ── Resolve Azure ML runners/client up front (fail fast, before any step) ──
         try:
+            if inp.evaluation_config_path and EvaluationConfig.from_yaml(
+                inp.evaluation_config_path
+            ).operating_point is not None:
+                raise ValueError(
+                    "Operating-point policy requires run-workflow with the model_decision step."
+                )
             azure_pipeline_runner = self._maybe_azure_pipeline_runner(inp)
             azure_train_runner = self._maybe_azure_train_runner(inp)
             azure_eval_runner = self._maybe_azure_eval_runner(inp)
             azure_registry_client = self._maybe_azure_registry_client(inp)
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             return self._fail(output_dir, steps, all_artifacts, str(exc), None)
 
         # ── Create parent MLflow run ──────────────────────────────────────────

@@ -54,6 +54,7 @@ training_config_path: configs/training.example.yaml
 # When this step is enabled, approval/registration/deployment require a promote decision.
 # Supply a baseline if promotion requires improvement and a measured latency if a limit is set.
 # measured_latency_ms: 25.0
+# operating_point_report_path: ./benchmark/heldout.json  # required if operating_point is configured
 # auto_baseline: false   # When true, auto-resolves the best registered model
 #                        # from registry_dir as a comparison baseline. Takes
 #                        # effect after evaluation. Ignored when baseline_report_path is set.

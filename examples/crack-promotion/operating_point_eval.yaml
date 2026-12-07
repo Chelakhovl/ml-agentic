@@ -1,0 +1,20 @@
+imgsz: 256
+batch: 8
+device: cpu
+project: val_runs
+runtime:
+  max_latency_ms: 200
+metrics:
+  min_map50: 0.25
+  min_map50_95: 0.08
+  min_precision: 0.25
+  min_recall: 0.25
+operating_point:
+  dataset_id: nccd-pf-8215100-seed42-120x2
+  confidence: 0.2
+  match_iou: 0.5
+  max_miss_rate: 0.30
+  max_false_positives_per_image: 1.0
+  max_negative_alert_rate: 0.15
+  min_labeled_defects: 100
+  min_negative_images: 100

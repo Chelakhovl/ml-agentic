@@ -40,6 +40,9 @@ def model_decision(
         "--registry-dir",
         help="Local model registry root (used when --auto-baseline is set)",
     ),
+    operating_point_report: str = typer.Option(
+        None, "--operating-point-report", help="Measured operating-point evidence JSON"
+    ),
     measured_latency_ms: float = typer.Option(
         None, "--measured-latency-ms", help="Externally-measured inference latency, in ms"
     ),
@@ -85,6 +88,7 @@ def model_decision(
             evaluation_config_path=evaluation_config,
             baseline_report_path=resolved_baseline,
             measured_latency_ms=measured_latency_ms,
+            operating_point_report_path=operating_point_report,
         )
     )
 

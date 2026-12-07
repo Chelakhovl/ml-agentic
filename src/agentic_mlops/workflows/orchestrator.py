@@ -80,7 +80,7 @@ from agentic_mlops.contracts.dataset_versioning import (
 )
 from agentic_mlops.contracts.datasets import DatasetValidationInput
 from agentic_mlops.contracts.deployment import DeploymentBackend, DeploymentInput
-from agentic_mlops.contracts.evaluation import EvaluationInput, EvaluationMode
+from agentic_mlops.contracts.evaluation import EvaluationConfig, EvaluationInput, EvaluationMode
 from agentic_mlops.contracts.mlflow_config import MLflowConfig
 from agentic_mlops.contracts.model_decision import ModelDecision, ModelDecisionInput
 from agentic_mlops.contracts.model_registry import ModelRegistrationInput, RegistryBackend
@@ -798,18 +798,24 @@ class OrchestratorWorkflow:
         step_outputs: dict[str, dict],
         azure_config: AzureMLConfig | None,
     ) -> _StepOutcome:
-        if (
-            step in {"approval", "model_registry", "deployment"}
-            and "model_decision" in (inp.steps or [])
-        ):
-            decision = step_outputs.get("model_decision", {}).get("decision")
-            if decision != ModelDecision.PROMOTE:
-                return _StepOutcome(
-                    False,
-                    "BLOCKED",
-                    errors=[f"{step} requires model_decision=promote (got {decision or 'none'})."],
-                    coarse="blocked",
-                )
+        if step in {"approval", "model_registry", "deployment"}:
+            has_decision = "model_decision" in (inp.steps or [])
+            decision_output = step_outputs.get("model_decision", {})
+            decision = decision_output.get("decision")
+            problem = None
+            if has_decision and decision != ModelDecision.PROMOTE:
+                problem = f"{step} requires model_decision=promote (got {decision or 'none'})."
+            elif inp.evaluation_config_path:
+                policy = EvaluationConfig.from_yaml(inp.evaluation_config_path).operating_point
+                if policy is not None and (
+                    not has_decision
+                    or decision_output.get("operating_point_policy") != policy.model_dump()
+                ):
+                    problem = (
+                        f"{step} requires model_decision under the current operating-point policy."
+                    )
+            if problem is not None:
+                return _StepOutcome(False, "BLOCKED", errors=[problem], coarse="blocked")
 
         handlers: dict[str, Callable[..., _StepOutcome]] = {
             "data_intake": self._step_data_intake,
@@ -1282,14 +1288,20 @@ class OrchestratorWorkflow:
                     inp.baseline_report_path or evaluation.get("baseline_report_path")
                 ),
                 measured_latency_ms=inp.measured_latency_ms,
+                operating_point_report_path=inp.operating_point_report_path,
             )
         )
+        key_outputs: dict[str, Any] = {
+            "decision": str(result.decision) if result.decision else None
+        }
+        if result.operating_point is not None and result.operating_point_policy is not None:
+            key_outputs["operating_point_policy"] = result.operating_point_policy.model_dump()
         return _StepOutcome(
             success=result.success,
             status_label="COMPLETED" if result.success else "FAILED",
             errors=result.errors,
             artifacts=result.artifacts,
-            key_outputs={"decision": str(result.decision) if result.decision else None},
+            key_outputs=key_outputs,
         )
 
     def _step_approval(

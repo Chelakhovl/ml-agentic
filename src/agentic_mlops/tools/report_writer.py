@@ -291,6 +291,13 @@ class ReportWriter:
             ),
             "map50_improvement": output.map50_improvement,
             "model_size_mb": output.model_size_mb,
+            "operating_point": (
+                output.operating_point.model_dump() if output.operating_point else None
+            ),
+            "operating_point_policy": (
+                output.operating_point_policy.model_dump()
+                if output.operating_point_policy else None
+            ),
             "message": output.message,
         }
 

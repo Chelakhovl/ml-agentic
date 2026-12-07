@@ -602,6 +602,33 @@ def test_required_baseline_controls_approval(tmp_path: Path, baseline_source: st
     assert not (run_dir / "artifacts" / "approval" / "approval_decision.json").exists()
 
 
+def test_operating_point_policy_cannot_skip_model_decision(tmp_path: Path) -> None:
+    config = tmp_path / "evaluation.yaml"
+    config.write_text(
+        """metrics: {min_map50: 0, min_map50_95: 0, min_precision: 0, min_recall: 0}
+operating_point:
+  dataset_id: holdout
+  confidence: 0.25
+  match_iou: 0.5
+  max_miss_rate: 0.3
+  max_false_positives_per_image: 1
+  max_negative_alert_rate: 0.15
+"""
+    )
+    inp = _base_input(
+        tmp_path,
+        evaluation_config_path=str(config),
+        approval_action=ApprovalAction.APPROVE_MODEL,
+        force_approve=True,
+    )
+
+    output = OrchestratorWorkflow().run(inp)
+
+    assert output.status == OrchestratorStatus.BLOCKED
+    assert "requires model_decision" in output.errors[0]
+    assert not output.pending_approval_id
+
+
 # ── 13. state.json contains schema_version after a real run ──────────────────
 
 
