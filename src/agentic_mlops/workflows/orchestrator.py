@@ -116,9 +116,12 @@ from agentic_mlops.observability.logging import get_logger
 from agentic_mlops.observability.tracing import BaseTracer, NoOpTracer
 from agentic_mlops.tools.baseline_comparator import BaselineComparator
 from agentic_mlops.tools.baseline_resolver import BaselineResolver
+from agentic_mlops.tools.browser_operating_point import measure_holdout
+from agentic_mlops.tools.browser_training_snapshot import verify_snapshot
 from agentic_mlops.tools.cost_tracker import CostTracker
 from agentic_mlops.tools.deployer import ModelDeployer
 from agentic_mlops.tools.evaluation_runner import AzureMLEvaluationRunner
+from agentic_mlops.tools.operating_point import assess_operating_point
 from agentic_mlops.tools.pipeline_runner import AzureMLPipelineRunner
 from agentic_mlops.tools.report_writer import ReportWriter
 from agentic_mlops.tools.risk_scorer import ModelRiskScorer
@@ -176,6 +179,7 @@ class OrchestratorWorkflow:
         baseline_comparator: BaselineComparator | None = None,
         risk_scorer: ModelRiskScorer | None = None,
         tracer: BaseTracer | None = None,
+        should_cancel: Callable[[], bool] | None = None,
     ) -> None:
         self.logger = get_logger(self.__class__.__name__)
         self._report_writer = ReportWriter()
@@ -187,6 +191,7 @@ class OrchestratorWorkflow:
         self._cost_tracker = cost_tracker
         self._baseline_comparator = baseline_comparator
         self._risk_scorer = risk_scorer
+        self._should_cancel = should_cancel
         self._tracer: BaseTracer = tracer if tracer is not None else NoOpTracer()
         # Set fresh at the top of every run() call; read by _mlflow_kwargs()
         # so every _step_* method can inject tracking without threading an
@@ -471,6 +476,11 @@ class OrchestratorWorkflow:
         steps: list[str],
         output_root: Path,
     ) -> OrchestratorOutput:
+        if inp.browser_snapshot is not None:
+            try:
+                verify_snapshot(inp.browser_snapshot)
+            except (OSError, ValueError) as exc:
+                return self._immediate_fail(store, inp, f"Cannot use frozen browser inputs: {exc}")
         existing_state = store.load_state()
         effective_resume = inp.resume or bool(inp.resume_from_step)
 
@@ -635,9 +645,23 @@ class OrchestratorWorkflow:
                     errors=[str(exc)],
                 )
 
+        def cancel_at_boundary():
+            if self._should_cancel is None or not self._should_cancel():
+                return None
+            state["current_state"] = "CANCELLED"
+            state["pending_approval_id"] = None
+            store.append_audit({"event": "workflow_cancelled", "workflow_id": inp.workflow_id})
+            return self._finish(
+                store, state, step_results, all_artifacts, OrchestratorStatus.CANCELLED,
+                "Cancelled at a pipeline step boundary.",
+            )
+
         for step in steps:
             if step in completed:
                 continue
+            cancelled = cancel_at_boundary()
+            if cancelled is not None:
+                return cancelled
 
             self._transition(state, f"{step.upper()}_RUNNING", steps)
             state["last_agent"] = step
@@ -730,6 +754,9 @@ class OrchestratorWorkflow:
                 )
 
             if outcome.pending_approval:
+                cancelled = cancel_at_boundary()
+                if cancelled is not None:
+                    return cancelled
                 label = _PENDING_LABELS[step]
                 self._transition(state, label, steps)
                 pending_id = f"{_PENDING_ID_PREFIX[step]}_{inp.workflow_id}"
@@ -770,6 +797,9 @@ class OrchestratorWorkflow:
                 lambda _f=_wdir / "state.json", _k=f"{_wid}/state.json": _store.upload_file(_f, _k),
             ])
 
+        cancelled = cancel_at_boundary()
+        if cancelled is not None:
+            return cancelled
         self._transition(state, "COMPLETED", steps)
         return self._finish(
             store,
@@ -814,6 +844,13 @@ class OrchestratorWorkflow:
                     problem = (
                         f"{step} requires model_decision under the current operating-point policy."
                     )
+                elif policy is not None and inp.browser_snapshot is not None:
+                    weights = step_outputs.get("training", {}).get("best_weights_path")
+                    assessment = assess_operating_point(
+                        policy, decision_output.get("operating_point_report_path"), weights
+                    )
+                    if assessment.failed or assessment.missing:
+                        problem = "; ".join([*assessment.failed, *assessment.missing])
             if problem is not None:
                 return _StepOutcome(False, "BLOCKED", errors=[problem], coarse="blocked")
 
@@ -1276,6 +1313,39 @@ class OrchestratorWorkflow:
             )
         if evaluation.get("skipped"):
             return _skip("evaluation was skipped")
+        operating_report = inp.operating_point_report_path
+        measured_latency = inp.measured_latency_ms
+        snapshot = inp.browser_snapshot
+        if snapshot is not None:
+            verify_snapshot(snapshot)
+            if snapshot.holdout_path and inp.evaluation_config_path:
+                config = EvaluationConfig.from_yaml(inp.evaluation_config_path)
+                weights = step_outputs.get("training", {}).get("best_weights_path")
+                if config.operating_point is None or not weights:
+                    reason = "Operating-point policy or candidate model is missing."
+                    return _StepOutcome(
+                        False, "BLOCKED", errors=[reason], coarse="blocked",
+                        key_outputs={"decision": "need_more_data", "reasons": [reason]},
+                    )
+                try:
+                    report, measured_latency = measure_holdout(
+                        Path(snapshot.holdout_path),
+                        Path(snapshot.dataset_path),
+                        Path(weights),
+                        config.operating_point,
+                        imgsz=config.imgsz,
+                    )
+                    verify_snapshot(snapshot)
+                except (OSError, ValueError, ImportError) as exc:
+                    reason = f"Cannot measure operating-point evidence: {exc}"
+                    return _StepOutcome(
+                        False, "BLOCKED", errors=[reason], coarse="blocked",
+                        key_outputs={"decision": "need_more_data", "reasons": [reason]},
+                    )
+                evidence_path = output_root / "model_decision" / "operating_point.json"
+                evidence_path.parent.mkdir(parents=True, exist_ok=True)
+                evidence_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+                operating_report = str(evidence_path)
         agent = ModelDecisionAgent(
             artifacts_dir=output_root / "model_decision", **self._mlflow_kwargs()
         )
@@ -1287,8 +1357,8 @@ class OrchestratorWorkflow:
                 baseline_report_path=(
                     inp.baseline_report_path or evaluation.get("baseline_report_path")
                 ),
-                measured_latency_ms=inp.measured_latency_ms,
-                operating_point_report_path=inp.operating_point_report_path,
+                measured_latency_ms=measured_latency,
+                operating_point_report_path=operating_report,
             )
         )
         key_outputs: dict[str, Any] = {
@@ -1296,11 +1366,21 @@ class OrchestratorWorkflow:
         }
         if result.operating_point is not None and result.operating_point_policy is not None:
             key_outputs["operating_point_policy"] = result.operating_point_policy.model_dump()
+            key_outputs["operating_point_report_path"] = operating_report
+        if result.reasons:
+            key_outputs["reasons"] = result.reasons
         return _StepOutcome(
             success=result.success,
             status_label="COMPLETED" if result.success else "FAILED",
             errors=result.errors,
-            artifacts=result.artifacts,
+            artifacts=[
+                *result.artifacts,
+                *(
+                    [operating_report]
+                    if operating_report and snapshot and snapshot.holdout_path
+                    else []
+                ),
+            ],
             key_outputs=key_outputs,
         )
 

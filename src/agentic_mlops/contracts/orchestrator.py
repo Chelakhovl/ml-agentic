@@ -18,6 +18,7 @@ import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .approvals import ApprovalAction
+from .browser_training import BrowserTrainingSnapshot
 from .common import ToolResult
 from .dataset_structuring import LabelFormat, SplitStrategy
 from .dataset_versioning import DatasetRegistryBackend
@@ -65,11 +66,13 @@ class OrchestratorStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     BLOCKED = "blocked"
+    CANCELLED = "cancelled"
 
 
 class OrchestratorInput(BaseModel):
     workflow_id: str
     trigger: str = "manual"
+    browser_snapshot: BrowserTrainingSnapshot | None = None
     # Which pipeline steps to run, in PIPELINE_STEPS order. None -> DEFAULT_STEPS.
     steps: list[str] | None = None
     resume: bool = False

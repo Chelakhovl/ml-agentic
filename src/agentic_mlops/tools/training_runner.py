@@ -8,6 +8,7 @@ AzureMLTrainingRunner: azure_train mode — submits CommandJob, streams logs,
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import time
 import uuid
@@ -71,6 +72,28 @@ def _import_yolo():
         ) from exc
 
 
+def _write_epoch_progress(trainer: Any, path: Path, epochs: int) -> None:
+    """Publish completed epochs atomically so concurrent readers see whole snapshots."""
+    try:
+        snapshot = {"epoch": min(int(trainer.epoch) + 1, epochs), "epochs": epochs}
+        metrics: dict[str, float] = {}
+        raw_metrics = getattr(trainer, "metrics", {})
+        if isinstance(raw_metrics, dict):
+            for label, key in (("mAP50", "metrics/mAP50(B)"), ("recall", "metrics/recall(B)")):
+                try:
+                    value = float(raw_metrics[key])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if math.isfinite(value):
+                    metrics[label] = round(value, 4)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({**snapshot, "metrics": metrics}), encoding="utf-8")
+        tmp.replace(path)
+    except (OSError, TypeError, ValueError, AttributeError):
+        # Progress is advisory; failure to write it must not fail training.
+        logger.debug("Could not publish epoch progress", exc_info=True)
+
+
 class LocalYOLOTrainingRunner:
     """Runs YOLO training locally using Ultralytics.
 
@@ -93,6 +116,15 @@ class LocalYOLOTrainingRunner:
         with _suppress_ultralytics_mlflow():
             try:
                 model = YOLO(cfg.model)
+                add_callback = getattr(model, "add_callback", None)
+                if callable(add_callback):
+
+                    def report_epoch(trainer):
+                        _write_epoch_progress(
+                            trainer, artifacts_dir / "epoch_progress.json", cfg.epochs
+                        )
+
+                    add_callback("on_fit_epoch_end", report_epoch)
                 model.train(
                     data=inp.data_yaml_path,
                     epochs=cfg.epochs,

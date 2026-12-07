@@ -91,3 +91,24 @@ jobs:
           "$scratch/venv/bin/python" -m pip install "${wheels[0]}[web]"
           cd "$scratch"
           "$scratch/venv/bin/python" -I "$GITHUB_WORKSPACE/.github/scripts/smoke_wheel_dashboard.py"
+
+  browser:
+    name: Browser training smoke (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install test dependencies and Chromium
+        run: |
+          pip install -e ".[dev,web]" "playwright>=1.49,<2"
+          python -m playwright install --with-deps chromium
+      - name: Test the real browser workflow with an inexpensive model-runner fixture
+        env:
+          RUN_BROWSER_E2E: "1"
+        run: pytest tests/browser --tb=short

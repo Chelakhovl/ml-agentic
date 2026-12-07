@@ -202,6 +202,10 @@ def serve(
         "", "--training-catalog", envvar="DASHBOARD_TRAINING_CATALOG",
         help="Opt-in catalog of trusted local training profiles; requires Basic Auth and loopback.",
     ),
+    training_accounts: str = typer.Option(
+        "", "--training-accounts", envvar="DASHBOARD_TRAINING_ACCOUNTS",
+        help="YAML of named local training accounts; mutually exclusive with other auth.",
+    ),
     require_auth: bool = typer.Option(
         False,
         "--require-auth/--no-require-auth",
@@ -240,6 +244,7 @@ def serve(
             oidc_client_id=oidc_client_id,
             require_auth=require_auth,
             **({"training_catalog": training_catalog} if training_catalog else {}),
+            **({"training_accounts": training_accounts} if training_accounts else {}),
         )
     except (RuntimeError, ImportError, OSError, ValueError) as exc:
         console.print(f"[red]Dashboard startup failed: {exc}[/red]")
@@ -250,6 +255,8 @@ def serve(
     console.print(f"  Registry dir : [bold]{registry_dir}[/bold]")
     console.print(f"  Datasets dir : [bold]{datasets_dir}[/bold]")
     _auth_methods = []
+    if training_accounts:
+        _auth_methods.append("Named training accounts")
     if password:
         _auth_methods.append(f"Basic Auth (user: {user})")
     if api_key:
@@ -379,4 +386,16 @@ def training_worker(
         TrainingQueue(Path(runs_dir)).run_worker(once=once)
     except (ImportError, RuntimeError) as exc:
         console.print(f"[red]Training worker could not start: {exc}[/red]")
+        raise typer.Exit(code=1) from None
+
+
+def training_password_hash() -> None:
+    """Prompt without echo and print a hash for a named training account."""
+    from agentic_mlops.web.training_accounts import make_password_hash
+
+    password = typer.prompt("Password", hide_input=True, confirmation_prompt=True)
+    try:
+        typer.echo(make_password_hash(password))
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from None

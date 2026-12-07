@@ -10,8 +10,10 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 
 from .routes import router
+from .training_accounts import authenticate, load_accounts, permits
 from .training_queue import TrainingQueue
 from .training_routes import load_catalog
 from .training_routes import router as training_router
@@ -30,6 +32,7 @@ def create_app(
     oidc_client_id: str = "",
     require_auth: bool = False,
     training_catalog: str = "",
+    training_accounts: str = "",
 ) -> FastAPI:
     """Create and configure the FastAPI application.
 
@@ -54,7 +57,14 @@ def create_app(
             auth method (Basic password, API key, or OIDC) is configured.  Useful
             for preventing accidental unauthenticated production deploys.
     """
-    _any_auth = bool(dashboard_password or api_key or (oidc_issuer and oidc_client_id))
+    accounts = {}
+    if training_accounts:
+        if not training_catalog or dashboard_password or api_key or oidc_issuer:
+            raise RuntimeError(
+                "Named training accounts require a catalog and cannot be mixed with other auth."
+            )
+        accounts = load_accounts(Path(training_accounts))
+    _any_auth = bool(accounts or dashboard_password or api_key or (oidc_issuer and oidc_client_id))
     if require_auth and not _any_auth:
         raise RuntimeError(
             "--require-auth is set but no auth method is configured. "
@@ -69,15 +79,13 @@ def create_app(
             import httpx  # noqa: PLC0415
         except ImportError as exc:
             raise ImportError(
-                "OIDC authentication requires the 'auth' extra: "
-                "pip install -e '.[auth]'"
+                "OIDC authentication requires the 'auth' extra: pip install -e '.[auth]'"
             ) from exc
         try:
             from jose import jwt as _jose_jwt  # noqa: F401, PLC0415
         except ImportError as exc:
             raise ImportError(
-                "OIDC authentication requires the 'auth' extra: "
-                "pip install -e '.[auth]'"
+                "OIDC authentication requires the 'auth' extra: pip install -e '.[auth]'"
             ) from exc
         # Fetch JWKS synchronously at startup (runs before first request).
         try:
@@ -87,9 +95,7 @@ def create_app(
                 _jwks = _hc.get(_oidc_meta["jwks_uri"]).raise_for_status().json()
                 _oidc_keys = _jwks.get("keys", [])
         except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(
-                f"Failed to fetch OIDC JWKS from {oidc_issuer}: {exc}"
-            ) from exc
+            raise RuntimeError(f"Failed to fetch OIDC JWKS from {oidc_issuer}: {exc}") from exc
 
     app = FastAPI(
         title="MLOps Dashboard",
@@ -103,7 +109,27 @@ def create_app(
     # The first layer that *recognises* the credential (right format) but *rejects*
     # it (wrong token) short-circuits to 401 rather than falling through.
 
-    if api_key or (oidc_issuer and oidc_client_id) or dashboard_password:
+    if accounts:
+
+        @app.middleware("http")
+        async def _training_auth(request: Request, call_next):
+            login = await run_in_threadpool(
+                authenticate, accounts, request.headers.get("Authorization", "")
+            )
+            if login is None:
+                return Response(
+                    "Named account required.",
+                    status_code=401,
+                    headers={"WWW-Authenticate": 'Basic realm="MLOps Training", charset="UTF-8"'},
+                )
+            actor, role = login
+            if not permits(role, request.method, request.url.path):
+                return Response("This training action requires a different role.", status_code=403)
+            request.state.actor = actor
+            request.state.training_role = role
+            return await call_next(request)
+
+    elif api_key or (oidc_issuer and oidc_client_id) or dashboard_password:
         _api_key = api_key
         _basic_user = dashboard_user
         _basic_pass = dashboard_password
@@ -227,7 +253,7 @@ def create_app(
     app.state.training_catalog = {}
     app.state.training_queue = None
     if training_catalog:
-        if not dashboard_password or api_key or oidc_issuer:
+        if not accounts and (not dashboard_password or api_key or oidc_issuer):
             raise RuntimeError("Browser training requires a Basic Auth operator password.")
         app.state.training_catalog = load_catalog(Path(training_catalog))
         app.state.training_queue = TrainingQueue(app.state.runs_dir)
