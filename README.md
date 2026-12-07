@@ -4,7 +4,7 @@ Sequential multi-agent MLOps pipeline for YOLO object detection, from raw data t
 
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License MIT](https://img.shields.io/badge/license-MIT-green)
-[![CI](https://github.com/your-org/agentic-mlops-yolo/actions/workflows/ci.yml/badge.svg)](https://github.com/your-org/agentic-mlops-yolo/actions/workflows/ci.yml)
+[![CI](https://github.com/Chelakhovl/ml-agentic/actions/workflows/ci.yml/badge.svg)](https://github.com/Chelakhovl/ml-agentic/actions/workflows/ci.yml)
 
 ---
 
@@ -58,6 +58,25 @@ names:
   1: dent
   2: crack
 ```
+
+---
+
+## Real-data demo: crack detection
+
+Two checkpoints of the same YOLO11n training run, evaluated on 111 held-out
+[Crack-Seg](https://docs.ultralytics.com/datasets/segment/crack-seg) images with 147 labeled
+cracks. Latency is warm, batch-1 inference on CPU.
+
+| Checkpoint | mAP@0.5 | Missed cracks at confidence 0.25 | p95 | Workflow outcome |
+|---|---:|---:|---:|---|
+| Epoch 1 | 0.239 | 147/147 | 21.7 ms | Rejected by evaluation policy |
+| Epoch 8 | 0.342 | 78/147 | 27.3 ms | Pending human approval |
+| Epoch 8, no latency evidence supplied | 0.342 | 78/147 | Not supplied | Blocked |
+
+The final checkpoint passed the **demo policy**, not a production acceptance test:
+it still missed 53.1% of the labeled cracks at this operating point. No model was approved or deployed.
+[Reproduce the run and see the measurement method](examples/crack-promotion/README.md) ·
+[Measured results](examples/crack-promotion/results.json)
 
 ---
 

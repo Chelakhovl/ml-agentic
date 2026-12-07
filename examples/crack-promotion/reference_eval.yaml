@@ -1,0 +1,10 @@
+imgsz: 256
+batch: 8
+device: cpu
+project: val_runs
+# For measuring the old reference only, not for promoting it.
+metrics:
+  min_map50: 0
+  min_map50_95: 0
+  min_precision: 0
+  min_recall: 0

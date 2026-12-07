@@ -1,0 +1,8 @@
+# Illustrative demonstration thresholds, fixed before opening held-out metrics.
+thresholds:
+  map50_min: 0.25
+  map50_95_min: 0.08
+  precision_min: 0.25
+  recall_min: 0.25
+require_improvement_over_baseline: true
+baseline_improvement_min_map50: 0.02

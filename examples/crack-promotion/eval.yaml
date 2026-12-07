@@ -1,0 +1,11 @@
+imgsz: 256
+batch: 8
+device: cpu
+project: val_runs
+runtime:
+  max_latency_ms: 200
+metrics:
+  min_map50: 0.25
+  min_map50_95: 0.08
+  min_precision: 0.25
+  min_recall: 0.25

@@ -1,0 +1,107 @@
+{
+  "project_commit": "31f5d433ab7244778b7c100586bae91f3042614b",
+  "dataset": "Crack-Seg",
+  "splits": {
+    "train": 448,
+    "validation": 128,
+    "held_out": 111
+  },
+  "cpu": "AMD EPYC 9V74",
+  "python": "3.12.16",
+  "torch": "2.8.0+cpu",
+  "ultralytics": "8.3.228",
+  "baseline": {
+    "epoch": 1,
+    "quality": {
+      "map50": 0.23899867115773918,
+      "map50_95": 0.07031183455164627,
+      "precision": 0.0056057148526639546,
+      "recall": 0.7687074829931972,
+      "per_class_metrics": {
+        "crack": {
+          "precision": 0.0056057148526639546,
+          "recall": 0.7687074829931972,
+          "map50": 0.23899867115773918,
+          "map50_95": 0.07031183455164627
+        }
+      }
+    },
+    "evaluation_recommendation": "retrain",
+    "policy_failures": [
+      "map50 0.2390 < 0.2500",
+      "map50_95 0.0703 < 0.0800",
+      "precision 0.0056 < 0.2500"
+    ],
+    "fixed_threshold_and_latency": {
+      "weights": "epoch0.pt",
+      "images": 111,
+      "boxes": 147,
+      "true_positives": 0,
+      "missed_defects": 147,
+      "miss_rate": 1.0,
+      "false_positives": 0,
+      "confidence": 0.25,
+      "match_iou": 0.5,
+      "nms_iou": 0.7,
+      "imgsz": 256,
+      "p50_ms": 15.040568,
+      "p95_ms": 21.6740382,
+      "latency_samples": 333,
+      "warmup_images": 12,
+      "cpu_threads": 2,
+      "platform": "x86_64"
+    },
+    "decision": "reject",
+    "workflow_status": "failed",
+    "pending_approval_id": null
+  },
+  "candidate": {
+    "epoch": 8,
+    "quality": {
+      "map50": 0.3417223805458076,
+      "map50_95": 0.14293904636159718,
+      "precision": 0.5106726089145044,
+      "recall": 0.46258503401360546,
+      "per_class_metrics": {
+        "crack": {
+          "precision": 0.5106726089145044,
+          "recall": 0.46258503401360546,
+          "map50": 0.3417223805458076,
+          "map50_95": 0.14293904636159718
+        }
+      }
+    },
+    "evaluation_recommendation": "promote_candidate",
+    "policy_failures": [],
+    "fixed_threshold_and_latency": {
+      "weights": "last.pt",
+      "images": 111,
+      "boxes": 147,
+      "true_positives": 69,
+      "missed_defects": 78,
+      "miss_rate": 0.5306122448979592,
+      "false_positives": 75,
+      "confidence": 0.25,
+      "match_iou": 0.5,
+      "nms_iou": 0.7,
+      "imgsz": 256,
+      "p50_ms": 15.166591,
+      "p95_ms": 27.278425999999996,
+      "latency_samples": 333,
+      "warmup_images": 12,
+      "cpu_threads": 2,
+      "platform": "x86_64"
+    },
+    "decision": "promote",
+    "workflow_status": "pending_approval",
+    "pending_approval_id": "appr_candidate"
+  },
+  "candidate_without_latency": {
+    "decision": "need_more_data",
+    "workflow_status": "blocked",
+    "pending_approval_id": null,
+    "reasons": [
+      "A valid measured latency is required to check the budget."
+    ]
+  }
+}
