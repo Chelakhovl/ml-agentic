@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from agentic_mlops.agents.base import BaseAgent
@@ -1127,12 +1128,20 @@ class TestRegisterModelCLI:
         )
         assert result.exit_code != 0
 
-    def test_run_mvp_has_register_flag(self) -> None:
-        result = runner.invoke(app, ["run-mvp", "--help"], env={"COLUMNS": "200"})
-        assert "register-approved-model" in result.output
-        assert "--model-name" in result.output
-        assert "--registry-backend" in result.output
-        assert "--registry-dir" in result.output
+    def test_run_mvp_has_registry_options(self) -> None:
+        # Inspect the command rather than help text, which can color or truncate flags.
+        cli = get_command(app)
+        with cli.make_context("agentic-mlops", ["run-mvp"]) as context:
+            command = cli.get_command(context, "run-mvp")
+            assert command is not None
+            options = {flag for param in command.params for flag in param.opts}
+
+        assert {
+            "--register-approved-model",
+            "--model-name",
+            "--registry-backend",
+            "--registry-dir",
+        } <= options
 
 
 class TestRegisterModelAzureMLCLI:
