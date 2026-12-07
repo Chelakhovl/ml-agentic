@@ -9,7 +9,6 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-import click
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -34,7 +33,7 @@ _json_stdout: ContextVar[TextIO | None] = ContextVar("json_stdout", default=None
 class OutputCommand(TyperCommand):
     """Keep Python diagnostics/progress out of machine-readable stdout."""
 
-    def invoke(self, ctx: click.Context) -> object:
+    def invoke(self, ctx: typer.Context) -> object:
         if ctx.params.get("format") != OutputFormat.json:
             return super().invoke(ctx)
 
