@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from hashlib import sha256 as hash_bytes
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal
 
 import yaml
@@ -267,13 +268,9 @@ def build_version(
     if not additions:
         raise ValueError("No accepted samples. No new dataset version was created.")
 
-    def ignore_caches(folder: str, names: list[str]) -> list[str]:
-        rel = Path(folder).relative_to(base)
-        return [n for n in names if n.endswith(".cache") and rel.parts[:1] == ("labels",)]
-
     with _new_dir(output):
         out = output / "dataset"
-        shutil.copytree(base, out, ignore=ignore_caches)
+        _copy_dataset(base, out)
         if dataset_digest(out) != base_hash or dataset_digest(base) != base_hash:
             raise ValueError("Base dataset changed during snapshotting.")
         for name, expected_hash in (
@@ -313,6 +310,14 @@ def build_version(
             },
             id_key="dataset_version",
         )
+
+
+def _copy_dataset(source: Path, destination: Path) -> None:
+    def ignore_caches(folder: str, names: list[str]) -> list[str]:
+        rel = Path(folder).relative_to(source)
+        return [n for n in names if n.endswith(".cache") and rel.parts[:1] == ("labels",)]
+
+    shutil.copytree(source, destination, ignore=ignore_caches, symlinks=True)
 
 
 def _verify_image(path: Path) -> None:
@@ -362,21 +367,35 @@ def train_candidate(
     )
 
     with _new_dir(output):
-        # Ultralytics resolves relative dataset roots differently in various versions.
-        # Point the effective config at the pinned snapshot, not the original input.
-        job_yaml = output / "train-data.yaml"
-        job_yaml.write_text(
-            yaml.safe_dump({**_yaml(dataset / "data.yaml"), "path": str(dataset.resolve())}),
-            encoding="utf-8",
-        )
-        result = TrainingAgent(artifacts_dir=output).run(
-            TrainingInput(
-                dataset_path=str(dataset.resolve()),
-                data_yaml_path=str(job_yaml.resolve()),
-                training_config=cfg,
-                workflow_id=f"feedback-{data['dataset_version'][:12]}",
+        # Ultralytics may reuse or create label caches. Train from a clean,
+        # isolated copy so untracked cache files cannot become training inputs.
+        with TemporaryDirectory(prefix="train-inputs-", dir=output) as scratch:
+            private = Path(scratch).resolve()
+            staged = private / "dataset"
+            _copy_dataset(dataset, staged)
+            if dataset_digest(staged) != data["dataset_sha256"]:
+                raise ValueError("Pinned dataset changed while preparing training.")
+            checkpoint = private / "baseline.pt"
+            shutil.copyfile(baseline, checkpoint)
+            if _weight(checkpoint) != baseline_hash:
+                raise ValueError("Baseline checkpoint changed while preparing training.")
+            job_yaml = private / "data.yaml"
+            job_yaml.write_text(
+                yaml.safe_dump({**_yaml(staged / "data.yaml"), "path": str(staged)}),
+                encoding="utf-8",
             )
-        )
+            result = TrainingAgent(artifacts_dir=output).run(
+                TrainingInput(
+                    dataset_path=str(staged),
+                    data_yaml_path=str(job_yaml),
+                    training_config=cfg.model_copy(update={"model": str(checkpoint)}),
+                    workflow_id=f"feedback-{data['dataset_version'][:12]}",
+                )
+            )
+            if dataset_digest(staged) != data["dataset_sha256"]:
+                raise ValueError("Staged dataset changed during training.")
+            if _weight(checkpoint) != baseline_hash:
+                raise ValueError("Staged baseline changed during training.")
         if (
             not result.success
             or result.mode != TrainingMode.LOCAL_TRAIN

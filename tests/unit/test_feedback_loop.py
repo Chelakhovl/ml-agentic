@@ -146,12 +146,17 @@ def test_cli_preserves_candidate_run_and_baseline_and_never_approves(paths, monk
     config.write_text("epochs: 1\nimgsz: 64\n")
     session = tmp / "session"
 
+    (version / "dataset/labels/train.cache").write_text("untrusted derived cache")
+
     def train(self, inp):
-        assert Path(inp.dataset_path) == version / "dataset"
-        assert Path(yaml.safe_load(Path(inp.data_yaml_path).read_text())["path"]) == (
+        staged = Path(inp.dataset_path)
+        assert staged != version / "dataset"
+        assert feedback_loop.dataset_digest(staged) == feedback_loop.dataset_digest(
             version / "dataset"
         )
-        assert Path(inp.training_config.model) == baseline
+        assert not (staged / "labels/train.cache").exists()
+        assert Path(yaml.safe_load(Path(inp.data_yaml_path).read_text())["path"]) == staged
+        assert sha256(Path(inp.training_config.model)) == sha256(baseline)
         checkpoint = self.artifacts_dir / "best.pt"
         checkpoint.write_bytes(b"mock candidate")
         return TrainingOutput(

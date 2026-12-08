@@ -40,7 +40,7 @@ agentic-mlops feedback compare feedback/v2 feedback/train-v2 released-best.pt \
   dataset with relative `train: images/train`, `val: images/val`, and ordered `names` in
   `data.yaml`. Keep val/test frozen. To build the next version, use the prior version's
   `dataset/` as the base; its prior identity is verified and recorded.
-- Training starts from the supplied trusted baseline weights, runs locally, and records
+- Training starts from the supplied trusted baseline weights, uses an isolated copy without stale label caches, and records
   the exact dataset version, run ID, config, baseline and candidate SHA-256s.
 - Comparison uses identical confidence, box-matching IoU, image size and holdout for both
   models. The independent holdout needs `images/test`, explicit `labels/test` (including empty
