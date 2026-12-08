@@ -1,0 +1,134 @@
+{% extends "hub_layout.html" %}
+{% from "hub_ui.html" import csrf, model_status, rating %}
+{% block title %}{{ model.name }} · Model Hub{% endblock %}
+{% block hub_content %}
+{% set model_path = '/models/' ~ (model.id | urlencode) %}
+{% set user = request.state.hub_user %}
+{% set token = request.state.hub_csrf %}
+<header class="page-header">
+  <h1>{{ model.name }}</h1>
+  <p class="hub-meta"><span>Version {{ model.version }}</span><span>By {{ model.owner_name }}</span>{{ model_status(model) }}</p>
+  <nav class="hub-actions" aria-label="Model hub views">
+    <a href="/" class="btn btn-secondary">Browse marketplace</a>
+    {% if own %}<a href="/me" class="btn btn-secondary">My models</a>{% endif %}
+  </nav>
+</header>
+{% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
+{% if notice %}<p class="alert alert-success" role="status">{{ notice }}</p>{% endif %}
+{% if own %}
+<section class="card" aria-labelledby="publication-title">
+  <h2 class="card-title hub-heading" id="publication-title">Sharing</h2>
+  {% if model.published %}
+  <p class="hub-gap">This model is visible to signed-in hub members. Unpublish it to make it private again.</p>
+  <form method="post" action="{{ model_path }}/unpublish">
+    {{ csrf(token) }}
+    <button class="btn btn-secondary" type="submit">Unpublish model</button>
+  </form>
+  {% else %}
+  <p class="hub-gap">Only you can see this draft. Publishing lets other hub members see the model and download the file.</p>
+  {% if not model.description or not model.results or not model.license %}
+  <p class="alert alert-info">Add a description, evaluation results and usage terms before publishing.</p>
+  {% endif %}
+  <div class="hub-actions">
+    <form method="post" action="{{ model_path }}/publish">
+      {{ csrf(token) }}
+      <button class="btn btn-primary" type="submit">Publish to hub</button>
+    </form>
+    {% if model.can_edit or (model.can_edit is undefined and not model.published_at and not model.ever_published) %}
+    <a href="{{ model_path }}/edit" class="btn btn-secondary">Edit metadata</a>
+    {% endif %}
+  </div>
+  <details class="hub-gap">
+    <summary>Delete this private model</summary>
+    <form method="post" action="{{ model_path }}/delete">
+      {{ csrf(token) }}
+      <p>Deletion removes the file and its ratings and discussion from the hub.</p>
+      <label><input type="checkbox" name="confirm" value="yes" required> Permanently delete this model</label>
+      <button class="btn btn-danger" type="submit">Delete model</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
+<div class="hub-grid hub-gap">
+  <section class="card" aria-labelledby="model-description-title">
+    <h2 class="card-title hub-heading" id="model-description-title">About this model</h2>
+    {% if model.description %}<p class="hub-prose">{{ model.description }}</p>
+    {% else %}<p class="muted">The uploader hasn’t added a description.</p>{% endif %}
+    <h3 class="hub-heading">Evaluation results</h3>
+    {% if model.results %}<p class="hub-prose">{{ model.results }}</p><p class="muted">Results supplied by the uploader, not verified by the hub.</p>
+    {% else %}<p class="muted">No evaluation results supplied.</p>{% endif %}
+  </section>
+  <section class="card" aria-labelledby="model-artifact-title">
+    <h2 class="card-title hub-heading" id="model-artifact-title">Model file</h2>
+    <dl class="hub-facts">
+      <div><dt>Filename</dt><dd>{{ model.filename }}</dd></div>
+      <div><dt>Size</dt><dd>{{ '{:,}'.format(model.bytes) }} bytes</dd></div>
+      <div><dt>License</dt><dd>{{ model.license or 'Not specified' }}</dd></div>
+      <div><dt>Uploaded</dt><dd>{{ model.created_at }}</dd></div>
+    </dl>
+    <div><p class="muted">SHA-256 fingerprint</p><code class="hub-sha">{{ model.sha256 }}</code></div>
+    <div class="alert alert-warning" id="download-caution">
+      Download and open files only from publishers you trust. A fingerprint identifies the file; it is not a safety review. The hub does not run models or offer inference.
+    </div>
+    <div class="hub-actions">
+      <a href="{{ model_path }}/download" class="btn btn-primary" aria-describedby="download-caution">Download model file</a>
+    </div>
+  </section>
+</div>
+
+{% if model.published %}
+<section class="card" aria-labelledby="model-rating-title">
+  <h2 class="card-title hub-heading" id="model-rating-title">Ratings</h2>
+  <p class="hub-gap">{{ rating(model) }}</p>
+  {% if own %}
+  <p class="muted">You can see ratings on your model, but you can’t rate it yourself.</p>
+  {% else %}
+  <form method="post" action="{{ model_path }}/rate" class="hub-search">
+    {{ csrf(token) }}
+    <div class="form-group">
+      <label for="model-score">Your rating</label>
+      <select id="model-score" name="score" required>
+        <option value="">Choose a score</option>
+        {% for n in range(1, 6) %}
+        <option value="{{ n }}"{% if my_rating | string == n | string %} selected{% endif %}>{{ n }} out of 5</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">{{ 'Update rating' if my_rating else 'Submit rating' }}</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card" aria-labelledby="model-comments-title">
+  <h2 class="card-title hub-heading" id="model-comments-title">Discussion</h2>
+  {% if model.published %}
+  <form method="post" action="{{ model_path }}/comment" class="hub-gap">
+    {{ csrf(token) }}
+    <div class="form-group">
+      <label for="comment-body">Add a comment</label>
+      <textarea id="comment-body" name="body" rows="3" maxlength="2000" required placeholder="Ask a question or share feedback"></textarea>
+    </div>
+    <button type="submit" class="btn btn-primary">Post comment</button>
+  </form>
+  {% else %}
+  <p class="muted hub-gap">Discussion is closed while this model is private.</p>
+  {% endif %}
+  {% for comment in comments %}
+  <article class="hub-comment" aria-labelledby="comment-{{ comment.id }}">
+    <header class="hub-meta" id="comment-{{ comment.id }}"><strong>{{ comment.author_name }}</strong><span>{{ comment.created_at }}</span></header>
+    <p class="hub-prose">{{ comment.body }}</p>
+    {% if comment.author_id | string == user.id | string %}
+    <form method="post" action="{{ model_path }}/comments/{{ comment.id | urlencode }}/delete">
+      {{ csrf(token) }}
+      <button type="submit" class="btn btn-danger btn-sm">Delete my comment</button>
+    </form>
+    {% endif %}
+  </article>
+  {% else %}
+  <p class="muted">No comments yet.</p>
+  {% endfor %}
+</section>
+{% endblock %}

@@ -1,8 +1,12 @@
 {% from "_workbench_icons.html" import icon, nav_item %}
 {% set path = request.url.path %}
 {% set team = request.state.training_role is defined %}
+{% set hub = request.app.state.hub_mode | default(false) %}
 {% set section = (
   "Recovery" if status is number and status >= 400 else
+  "My models" if hub and path in ("/me", "/models/new") else
+  "Account" if hub and path in ("/sign-in", "/register") else
+  "Marketplace" if hub else
   "Training" if path.startswith("/training") else
   "Models" if path.startswith("/registry") else
   "Datasets" if path.startswith("/datasets") else
@@ -130,6 +134,7 @@
       min-height: 62px; padding: 8px clamp(16px,3vw,38px); background: var(--surface);
       border-bottom: 1px solid var(--border); }
     .topbar-start, .topbar-end, .breadcrumb { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .topbar-end form { flex-shrink: 0; }
     .breadcrumb { font-size: 12px; color: var(--muted); }
     .breadcrumb strong { color: var(--text); }
     .user-tag { max-width: 220px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
@@ -294,7 +299,10 @@
       .main { padding: 20px 14px 34px; }
       .toolbar input[type=text], .toolbar select { flex: 1 1 118px; width: auto; }
     }
-    @media (max-width: 380px) { .breadcrumb .workspace-label, .breadcrumb > svg { display: none; } }
+    @media (max-width: 380px) {
+      .breadcrumb .workspace-label, .breadcrumb > svg { display: none; }
+      .topbar-end .user-tag { display: none; }
+    }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
   </style>
   {% block head %}{% endblock %}
@@ -305,10 +313,23 @@
   <aside class="sidebar" id="sidebar">
     <a href="/" class="sidebar-logo">
       <span class="sidebar-logo-icon">{{ icon("brand", 24) }}</span>
-      <span>MLOps<small>Operations workspace</small></span>
+      <span>MLOps<small>{{ "Model Hub" if hub else "Operations workspace" }}</small></span>
     </a>
     <button type="button" class="icon-btn sidebar-close" id="sidebarClose" aria-label="Close navigation">{{ icon("close") }}</button>
     <nav class="sidebar-nav" aria-label="Workspace navigation">
+      {% if hub %}
+      <div class="nav-group">
+        <p class="nav-group-label">Team Model Hub</p>
+        {% if request.state.hub_user %}
+        {{ nav_item("Marketplace", "/", path == "/" or (path.startswith("/models/") and path != "/models/new"), "box") }}
+        {{ nav_item("My models", "/me", path == "/me", "data") }}
+        {{ nav_item("Upload a model", "/models/new", path == "/models/new", "plus") }}
+        {% else %}
+        {{ nav_item("Sign in", "/sign-in", path == "/sign-in", "overview") }}
+        {{ nav_item("Create account", "/register", path == "/register", "plus") }}
+        {% endif %}
+      </div>
+      {% else %}
       <div class="nav-group">
         <p class="nav-group-label">Workspace</p>
         {{ nav_item("Dashboard", "/", path == "/", "overview") }}
@@ -335,8 +356,9 @@
         {{ nav_item("Prune Runs", "/workflows/prune", path == "/workflows/prune", "prune") }}
         {% endif %}
       </div>
+      {% endif %}
     </nav>
-    <div class="sidebar-footer">Agentic MLOps · Dashboard</div>
+    <div class="sidebar-footer">Agentic MLOps · {{ "Internal Model Hub" if hub else "Dashboard" }}</div>
   </aside>
   <div class="app-frame" id="appFrame">
     <header class="topbar">
@@ -346,7 +368,13 @@
         <div class="breadcrumb"><span class="workspace-label">Workspace</span>{{ icon("chevron", 14) }}<strong>{{ section }}</strong></div>
       </div>
       <div class="topbar-end">
-        {% if team %}
+        {% if hub and request.state.hub_user %}
+        <span class="user-tag" title="{{ request.state.hub_user.name }}">{{ request.state.hub_user.name }}</span>
+        <form method="post" action="/sign-out">
+          <input type="hidden" name="csrf_token" value="{{ request.state.hub_csrf }}">
+          <button class="btn btn-secondary btn-sm" type="submit">Sign out</button>
+        </form>
+        {% elif team %}
         <span class="user-tag" title="{{ request.state.actor }}">{{ request.state.training_role | title }}</span>
         {% endif %}
         <button type="button" class="icon-btn" id="darkToggle" aria-label="Dark theme" aria-pressed="false" title="Switch theme">{{ icon("theme") }}</button>

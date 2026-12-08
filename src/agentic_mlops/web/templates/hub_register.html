@@ -1,0 +1,25 @@
+{% extends "hub_base.html" %}
+{% block title %}Create an account · Model Hub{% endblock %}
+{% block content %}
+<section class="card" style="max-width:28rem;margin:16px auto" aria-labelledby="hub-auth-title">
+  <h1 class="mb-2" id="hub-auth-title">Create a Model Hub account</h1>
+  <p>Ask the hub operator for an invite code before registering.</p>
+  {% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ request.url_for('hub_register') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <p class="form-group"><label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" minlength="3" maxlength="32"
+             aria-describedby="username-hint" value="{{ username }}" required>
+      <small id="username-hint">3–32 characters: letters, numbers, periods, underscores or hyphens.</small></p>
+    <p class="form-group"><label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="new-password"
+             minlength="12" maxlength="128" aria-describedby="password-hint" required>
+      <small id="password-hint">Use at least 12 characters.</small></p>
+    <p class="form-group"><label for="invite_code">Invite code</label>
+      <input id="invite_code" name="invite_code" type="password" autocomplete="off"
+             maxlength="256" required></p>
+    <button class="btn btn-primary" type="submit">Create account</button>
+  </form>
+  <p>Already registered? <a href="{{ request.url_for('hub_sign_in_page') }}">Sign in</a>.</p>
+</section>
+{% endblock %}

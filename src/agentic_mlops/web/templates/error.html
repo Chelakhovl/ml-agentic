@@ -9,7 +9,7 @@
   </div>
   {% if detail %}<p class="alert alert-error">{{ detail }}</p>{% endif %}
   <nav aria-label="Recovery links" style="display:flex;flex-wrap:wrap;gap:10px">
-    <a class="btn btn-primary" href="{{ request.url_for('dashboard') }}">Back to dashboard</a>
+    <a class="btn btn-primary" href="{{ request.url_for('dashboard') }}">{{ 'Back to marketplace' if request.app.state.hub_mode | default(false) else 'Back to dashboard' }}</a>
     {% if training_enabled and status in [404, 409, 422] %}
     <a class="btn btn-secondary" href="{{ request.url_for('training_index') }}">Open training runs</a>
     {% endif %}

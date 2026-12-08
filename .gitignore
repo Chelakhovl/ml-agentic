@@ -52,3 +52,6 @@ Thumbs.db
 # Local browser training worker state
 .browser-training.sqlite3*
 .browser-training.lock
+
+# Private Model Hub state
+hub-data/
