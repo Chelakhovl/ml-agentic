@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from .common import ModelFramework, ToolResult
 
@@ -41,6 +41,17 @@ class TrainingJobStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class LocalReproducibility(BaseModel):
+    """Opt-in CPU controls; replay is supported within a pinned runtime, not across platforms."""
+
+    model_config = ConfigDict(extra="forbid")
+    seed: int = Field(default=42, ge=0, le=2**31 - 1)
+    deterministic: bool = True
+    workers: int = Field(default=0, ge=0, le=32)
+    cpu_threads: int = Field(default=2, ge=1, le=32)
+    mosaic: float = Field(default=0.0, ge=0, le=1)
+
+
 class TrainingConfig(BaseModel):
     """YOLO training configuration, loadable from a YAML file."""
 
@@ -53,6 +64,7 @@ class TrainingConfig(BaseModel):
     project: str = "agentic_mlops"
     name: str = "run_001"
     mode: TrainingMode = TrainingMode.LOCAL_DRY_RUN
+    local_reproducibility: LocalReproducibility | None = None
 
     # Azure ML — required only for azure_train mode
     azure_compute_cluster: str | None = None
