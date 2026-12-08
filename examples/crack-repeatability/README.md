@@ -108,6 +108,29 @@ python examples/crack-repeatability/prepare.py masonry "$WORK/masonry_masks.zip"
 python examples/crack-repeatability/experiment.py "$WORK" external
 ```
 
+### Run the larger study on a GPU
+
+Use a fresh working directory with `train/`, `dev/` and the verified
+`yolo11n.pt` prepared as above. Install a CUDA-enabled PyTorch build compatible
+with the runner and keep the Ultralytics release used by this protocol.
+
+```sh
+# Select one GPU on a multi-GPU host (index 0 here is an example).
+CUDA_VISIBLE_DEVICES=0 python examples/crack-repeatability/experiment.py "$WORK" train --device cuda
+python examples/crack-repeatability/experiment.py "$WORK" repeatability
+python examples/crack-repeatability/experiment.py "$WORK" development
+```
+
+A CUDA request fails when no GPU or multiple GPUs are visible, or if the trainer
+reports a different device. The recorded training evidence gives the PyTorch
+CUDA version, GPU model and compute capability; it does not promise numerical
+identity across GPU models or driver stacks. Only training uses CUDA here.
+Operating-point comparisons still measure CPU latency so the existing 200 ms
+budget remains meaningful. Run external assessment only after the development
+choice is frozen, and use a new independent release-sized sample for a release
+decision. The 40-photo stress set already used in the smoke run remains a
+diagnostic set only.
+
 For the recorded smoke holdout, only required photo entry byte ranges were
 downloaded because the complete photo archive was large. HTTP response ranges
 and each selected member's normal ZIP CRC were verified. The full photo archive

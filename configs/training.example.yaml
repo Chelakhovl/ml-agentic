@@ -20,6 +20,7 @@ azure_environment: yolo-training-env:1
 # Optional local-yolo CPU repeatability preset. Keep this section absent to
 # preserve the backend defaults. See examples/crack-repeatability/.
 # local_reproducibility:
+#   device: cpu  # or cuda for exactly one preselected visible GPU
 #   seed: 42
 #   deterministic: true
 #   workers: 0
