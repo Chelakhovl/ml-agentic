@@ -26,6 +26,7 @@ from .deployment import DeploymentBackend, DeploymentTarget, ExportFormat
 from .github_actions import GithubActionsConfig
 from .model_registry import RegistryBackend
 from .notification import NotificationConfig
+from .release import ReleaseCandidate
 from .training_approval import TrainingApprovalAction
 
 # Canonical pipeline order. Every value in OrchestratorInput.steps must be one
@@ -172,7 +173,7 @@ class OrchestratorInput(BaseModel):
     notifications: NotificationConfig | None = None
 
     # ── CI/CD trigger ─────────────────────────────────────────────────────────
-    # Trigger a GitHub Actions workflow_dispatch after successful completion.
+    # Trigger a staging workflow_dispatch only on verified release readiness.
     # Requires a PAT with actions:write scope; set in orchestrator.yaml or via
     # the GITHUB_ACTIONS_TOKEN env var.  See configs/orchestrator.example.yaml.
     github_actions: GithubActionsConfig | None = None
@@ -199,8 +200,7 @@ class OrchestratorInput(BaseModel):
         invalid = [s for s in v if s not in PIPELINE_STEPS]
         if invalid:
             raise ValueError(
-                f"Unknown pipeline step(s): {invalid!r}. "
-                f"Valid steps: {list(PIPELINE_STEPS)}"
+                f"Unknown pipeline step(s): {invalid!r}. Valid steps: {list(PIPELINE_STEPS)}"
             )
         return v
 
@@ -244,6 +244,7 @@ class OrchestratorOutput(ToolResult):
     # not a ticketing-system ID — there is no Approval Store service here, only
     # the same on-disk approval_decision.json pattern every other gate uses.
     pending_approval_id: str | None = None
+    release_candidate: ReleaseCandidate | None = None
     state_path: str | None = None
     audit_log_path: str | None = None
     mlflow_run_id: str | None = None

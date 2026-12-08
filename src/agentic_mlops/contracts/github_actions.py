@@ -8,9 +8,8 @@ from pydantic import BaseModel, Field
 class GithubActionsConfig(BaseModel):
     """Configuration for triggering a GitHub Actions workflow dispatch.
 
-    When attached to ``OrchestratorInput.github_actions`` and the pipeline
-    completes successfully, ``OrchestratorWorkflow`` calls the GitHub REST API
-    to dispatch the configured workflow with the pipeline run details as inputs.
+    Only the verified staging release_ready event can dispatch. The bundled
+    receiver additionally requires an exact trusted bundle_run_id.
 
     Token requirements: the PAT (or Actions-generated ``GITHUB_TOKEN``) needs
     the ``actions:write`` permission on the target repo.  Store the token in
@@ -35,10 +34,8 @@ class GithubActionsConfig(BaseModel):
     # Branch, tag, or SHA to run the dispatched workflow on.
     ref: str = "main"
 
-    # Pipeline event names that trigger a dispatch.  Only "workflow_completed"
-    # makes sense for a deployment trigger; add others for custom integrations.
-    trigger_on: list[str] = Field(default_factory=lambda: ["workflow_completed"])
+    # Legacy workflow_completed configs intentionally stop dispatching.
+    trigger_on: list[str] = Field(default_factory=lambda: ["release_ready"])
 
-    # Additional key-value pairs forwarded verbatim as GitHub Actions inputs
-    # (on top of the standard ones injected by GithubActionsClient).
+    # Receiver-specific inputs; release identity and target cannot be overridden.
     extra_inputs: dict[str, str] = Field(default_factory=dict)

@@ -132,7 +132,7 @@ registry_dir: outputs/model_registry
 #   #   - ml-alerts@example.com
 
 # ── CI/CD trigger (optional) ────────────────────────────────────────────────
-# Dispatch a GitHub Actions workflow when the pipeline completes successfully.
+# Dispatch verification only for a verified, pinned staging candidate.
 # Requires a PAT with actions:write scope stored in GITHUB_ACTIONS_TOKEN env
 # var (or set in GithubActionsConfig.token — but don't commit the token).
 # See .github/workflows/mlops-deploy.yml for the target workflow template.
@@ -142,7 +142,6 @@ registry_dir: outputs/model_registry
 #   workflow_file: mlops-deploy.yml
 #   ref: main
 #   trigger_on:
-#     - workflow_completed
-#   # Extra key-value inputs forwarded verbatim to the dispatched workflow:
-#   # extra_inputs:
-#   #   environment: production
+#     - release_ready
+#   extra_inputs:
+#     bundle_run_id: "123456789"  # trusted same-repository Actions artifact run
