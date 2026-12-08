@@ -76,3 +76,10 @@ agentic-mlops feedback compare "$d/version" "$d/run" "$d/baseline/best.pt" "$d/h
 The synthetic fixture illustrates the mechanics. Two holdout images cannot establish production
 quality; use a representative independent holdout and document why your minimum sample counts
 and operating limits are suitable before bringing a real candidate to review.
+
+Recorded local smoke: the reviewed snapshot was versioned, both checkpoints were
+trained with CPU YOLO, and both made predictions on the same two independent
+synthetic fixture images. Each missed the only positive and produced no alert on
+the clean image. The comparison wrote the measurement and exited 1 with
+`policy_failed`; nothing was registered or released. This verifies the rejection
+path, not field accuracy.
