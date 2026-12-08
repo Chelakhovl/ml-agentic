@@ -77,25 +77,46 @@ def _import_yolo():
 
 
 @contextmanager
-def _reproducible_cpu(controls: LocalReproducibility | None):
+def _reproducible_local(controls: LocalReproducibility | None):
     if controls is None:
-        yield {}
+        yield {}, {}
         return
     import torch
+
+    device, runtime = "cpu", {"device": "cpu"}
+    if controls.device == "cuda":
+        if not torch.version.cuda or not torch.cuda.is_available():
+            raise RuntimeError("CUDA requested but unavailable; refusing CPU fallback.")
+        if torch.cuda.device_count() != 1:
+            raise RuntimeError("Expose exactly one GPU through CUDA_VISIBLE_DEVICES.")
+        # In Ultralytics a device string can rewrite CUDA_VISIBLE_DEVICES.
+        # A torch.device preserves the runner's existing single-device mask.
+        device = torch.device("cuda:0")
+        info = torch.cuda.get_device_properties(device)
+        runtime = {
+            "device": str(device),
+            "cuda_runtime": torch.version.cuda,
+            "gpu_name": info.name,
+            "gpu_compute_capability": [info.major, info.minor],
+            "gpu_memory_bytes": info.total_memory,
+        }
 
     original_threads = torch.get_num_threads()
     try:
         torch.set_num_threads(controls.cpu_threads)
-        yield {
-            "device": "cpu",
-            "workers": controls.workers,
-            "seed": controls.seed,
-            "deterministic": controls.deterministic,
-            "mosaic": controls.mosaic,
-            "amp": False,
-            "cache": False,
-            "plots": False,
-        }
+        yield (
+            {
+                "device": device,
+                "workers": controls.workers,
+                "seed": controls.seed,
+                "deterministic": controls.deterministic,
+                "mosaic": controls.mosaic,
+                "amp": False,
+                "cache": False,
+                "plots": False,
+            },
+            runtime,
+        )
     finally:
         torch.set_num_threads(original_threads)
 
@@ -172,17 +193,19 @@ class LocalYOLOTrainingRunner:
                         "initial_checkpoint_sha256": _optional_digest(Path(cfg.model)),
                         "dataset_yaml_sha256": _optional_digest(Path(inp.data_yaml_path)),
                     }
-                model = YOLO(cfg.model)
-                add_callback = getattr(model, "add_callback", None)
-                if callable(add_callback):
+                with _reproducible_local(cfg.local_reproducibility) as (options, runtime):
+                    if input_evidence is not None:
+                        input_evidence.update(runtime)
+                    model = YOLO(cfg.model)
+                    add_callback = getattr(model, "add_callback", None)
+                    if callable(add_callback):
 
-                    def report_epoch(trainer):
-                        _write_epoch_progress(
-                            trainer, artifacts_dir / "epoch_progress.json", cfg.epochs
-                        )
+                        def report_epoch(trainer):
+                            _write_epoch_progress(
+                                trainer, artifacts_dir / "epoch_progress.json", cfg.epochs
+                            )
 
-                    add_callback("on_fit_epoch_end", report_epoch)
-                with _reproducible_cpu(cfg.local_reproducibility) as reproducibility_kwargs:
+                        add_callback("on_fit_epoch_end", report_epoch)
                     model.train(
                         data=inp.data_yaml_path,
                         epochs=cfg.epochs,
@@ -192,8 +215,10 @@ class LocalYOLOTrainingRunner:
                         patience=cfg.patience,
                         project=str(artifacts_dir / (cfg.project or "train")),
                         name=cfg.name or "run",
-                        **reproducibility_kwargs,
+                        **options,
                     )
+                    if runtime.get("device") == "cuda:0" and str(model.trainer.device) != "cuda:0":
+                        raise RuntimeError("YOLO did not train on the requested CUDA device.")
                 save_dir = Path(model.trainer.save_dir)
             except Exception as exc:
                 logger.error("YOLO training failed", extra={"error": str(exc)})
