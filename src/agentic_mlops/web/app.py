@@ -16,6 +16,8 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from .dashboard_hub_routes import router as dashboard_hub_router
+from .hub_bridge import HubBridge
 from .routes import router
 from .training_accounts import authenticate, load_accounts, permits
 from .training_queue import TrainingQueue
@@ -114,6 +116,7 @@ def create_app(
     require_auth: bool = False,
     training_catalog: str = "",
     training_accounts: str = "",
+    hub_bridge_dir: str = "",
 ) -> FastAPI:
     """Create and configure the FastAPI application.
 
@@ -368,7 +371,11 @@ def create_app(
         app.state.training_catalog = load_catalog(Path(training_catalog))
         app.state.training_queue = TrainingQueue(app.state.runs_dir)
 
+    if hub_bridge_dir and not accounts:
+        raise RuntimeError("Dashboard-to-Hub handoff requires named training accounts.")
+    app.state.hub_bridge = HubBridge(hub_bridge_dir) if hub_bridge_dir else None
     app.include_router(router)
     app.include_router(training_router)
+    app.include_router(dashboard_hub_router)
 
     return app

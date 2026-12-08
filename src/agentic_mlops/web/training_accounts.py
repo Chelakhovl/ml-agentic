@@ -87,7 +87,7 @@ def permits(role: str, method: str, path: str) -> bool:
         return role == "operator"
     parts = path.split("/")
     if len(parts) == 4 and parts[1] == "training":
-        if parts[-1] == "decision":
+        if parts[-1] in {"decision", "hub"}:
             return role == "approver"
         if parts[-1] in {"cancel", "retry", "replay"}:
             return role == "operator"

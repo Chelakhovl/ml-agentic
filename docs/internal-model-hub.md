@@ -52,3 +52,41 @@ and monitoring appropriate for the team. Don't proxy this pilot to the
 public Internet. For a trusted offline backup, stop the process and protect the
 entire state directory as both account and model data. No files or accounts
 from the legacy dashboard are migrated.
+
+## Optional: import an approved Dashboard run
+
+The Dashboard and the Hub still have separate accounts. To enable an explicit
+transfer, start both services under the **same OS account on the same host** and
+set the same `MLOPS_HUB_BRIDGE_DIR` (or `--hub-bridge-dir`) for each. Use a
+dedicated private directory outside both applications' data:
+
+```bash
+mkdir -m 700 "$HOME/.local/share/ml-agentic/handoff"
+export MLOPS_HUB_BRIDGE_DIR="$HOME/.local/share/ml-agentic/handoff"
+```
+
+The Dashboard must have named training accounts and its training catalog enabled
+(see the main README). Keep both applications loopback-only. Do not share the
+handoff directory over a network filesystem, through a web server, or with
+other applications. The bridge holds short-lived copies of candidate files and
+requires the service account to own the directory with no group/other access.
+
+1. In **My models → Import from Dashboard**, sign in to the Hub account that will
+   own the draft and generate a pairing code. The code is valid for 15 minutes.
+   Keep it private, and do not send it to another person.
+2. In the Dashboard, open your approved browser training run while signed in as
+   the named approver who recorded the decision. Choose **Send to Model Hub**
+   and paste the code. Matching usernames alone are not proof of account control.
+3. Return to the same Hub account, refresh incoming runs, and review the run
+   identifiers and fingerprint before choosing **Import as private draft**.
+
+Only the fixed evaluated candidate artifact can be transferred. The Dashboard
+requires recorded hashes for the evaluated weights, approved weights and
+evaluation report; the receiving Hub checks the staged weights again. Older
+runs without this evidence are not importable; use a new browser training run.
+The Hub stores workflow ID, dataset version (if available), report fingerprint and
+source approver as owner-only provenance. It never opens the binary, does not
+rerun the evaluation, and does not publish a model automatically. The Hub upload
+limit still applies, and the transfer itself has a 100 MiB cap. Expired copies
+are removed during the next pairing request; completed copies are removed after
+import. Keep the normal upload flow for models that are not Dashboard runs.

@@ -7,6 +7,7 @@
   <p class="hub-lede">Manage your private drafts and the models you have published to the hub.</p>
   <nav class="hub-actions" aria-label="Model hub views">
     <a href="/models/new" class="btn btn-primary">Upload a model</a>
+    {% if request.app.state.hub_bridge %}<a href="/me/handoff" class="btn btn-secondary">Import from Dashboard</a>{% endif %}
     <a href="/" class="btn btn-secondary">Browse marketplace</a>
   </nav>
 </header>

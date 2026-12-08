@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .hub_auth import SESSION_COOKIE, HubAuth
 from .hub_auth_routes import router as auth_router
+from .hub_bridge import BridgeError, HubBridge
 from .hub_store import HubStore, HubValidationError
 
 LOG = logging.getLogger(__name__)
@@ -121,6 +122,7 @@ def _details(request: Request, item: dict, *, error: str = "", status: int = 200
         my_rating=store.my_rating(item["id"], user_id) if item["published"] and not own else None,
         error=error,
         notice="",
+        provenance=store.import_provenance(item["id"], user_id) if own else None,
     )
 
 
@@ -150,6 +152,7 @@ def create_hub_app(
     secure_cookie: bool = False,
     max_model_bytes: int = 100 * MIB,
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost"),
+    bridge_dir: str | Path | None = None,
 ) -> FastAPI:
     """Build the separate single-host hub; legacy dashboard assets are never mounted."""
     if not 16 <= len(invite_code) <= 256:
@@ -164,6 +167,7 @@ def create_hub_app(
     app.state.hub_max_bytes = max_model_bytes
     app.state.hub_auth = HubAuth(root / "accounts.sqlite3", invite_code)
     app.state.hub_models = HubStore(root / "models", max_model_bytes)
+    app.state.hub_bridge = HubBridge(bridge_dir) if bridge_dir else None
     app.state.templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     app.state.training_queue = None
     csrf_key = secrets.token_bytes(32)
@@ -291,6 +295,48 @@ def create_hub_app(
             page=page,
             has_next=len(rows) > PAGE_SIZE,
         )
+
+    def handoff_page(request: Request, *, code: str = "", error: str = "", status: int = 200):
+        bridge = app.state.hub_bridge
+        if bridge is None:
+            raise HTTPException(404)
+        return _render(
+            request,
+            "hub_handoff.html",
+            status=status,
+            code=code,
+            error=error,
+            incoming=bridge.incoming(_models(request).installation_id, _user(request)["id"]),
+        )
+
+    @app.get("/me/handoff", response_class=HTMLResponse)
+    def handoff(request: Request):
+        return handoff_page(request)
+
+    @app.post("/me/handoff/pair")
+    def handoff_pair(request: Request, csrf_token: Token):
+        _csrf_checked(request, csrf_token)
+        if app.state.hub_bridge is None:
+            raise HTTPException(404)
+        try:
+            code = app.state.hub_bridge.pair(_models(request).installation_id, _user(request)["id"])
+        except BridgeError as exc:
+            return handoff_page(request, error=str(exc), status=409)
+        return handoff_page(request, code=code)
+
+    @app.post("/me/handoff/{handoff_id}/import")
+    def handoff_import(request: Request, handoff_id: str, csrf_token: Token):
+        _csrf_checked(request, csrf_token)
+        if app.state.hub_bridge is None:
+            raise HTTPException(404)
+        try:
+            store = _models(request)
+            model_id = app.state.hub_bridge.import_draft(
+                handoff_id, store.installation_id, _user(request), store
+            )
+        except (BridgeError, HubValidationError) as exc:
+            return handoff_page(request, error=str(exc), status=409)
+        return RedirectResponse(f"/models/{model_id}", status_code=303)
 
     @app.get("/models/new", response_class=HTMLResponse)
     def upload_form(request: Request):
