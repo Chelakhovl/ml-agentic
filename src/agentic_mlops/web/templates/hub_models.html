@@ -1,0 +1,31 @@
+{% extends "hub_layout.html" %}
+{% from "hub_ui.html" import card, pages %}
+{% block title %}Model Hub · My models{% endblock %}
+{% block hub_content %}
+<header class="page-header">
+  <h1>My models</h1>
+  <p class="hub-lede">Manage your private drafts and the models you have published to the hub.</p>
+  <nav class="hub-actions" aria-label="Model hub views">
+    <a href="/models/new" class="btn btn-primary">Upload a model</a>
+    <a href="/" class="btn btn-secondary">Browse marketplace</a>
+  </nav>
+</header>
+{% if models %}
+<div class="hub-grid" aria-label="My model uploads">
+  {% for model in models %}{{ card(model, personal=true) }}{% endfor %}
+</div>
+<div class="hub-gap"></div>
+{% else %}
+<section class="card empty-state">
+  {% if page > 1 %}
+  <h2 class="hub-heading">No models on this page</h2>
+  <a href="/me" class="btn btn-secondary">Back to first page</a>
+  {% else %}
+  <h2 class="hub-heading">You haven’t uploaded a model yet</h2>
+  <p>Upload model weights with a short model card. The upload starts as a private draft.</p>
+  <a href="/models/new" class="btn btn-primary">Upload your first model</a>
+  {% endif %}
+</section>
+{% endif %}
+{{ pages('/me', page, has_next) }}
+{% endblock %}

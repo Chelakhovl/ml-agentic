@@ -542,6 +542,13 @@ state directory over a network filesystem, or modify its managed runs via CLI.
 The pilot does not provide browser uploads, automatic retries, distributed
 workers, model registration, or deployment.
 
+## Internal Model Hub
+
+The separate [invite-only Model Hub](docs/internal-model-hub.md) provides
+personal accounts and private model uploads, plus a team marketplace for
+explicitly published versions, downloads, ratings, and comments. It runs on
+loopback and does not expose the existing training dashboard or execute files.
+
 ## Annotation / Pseudo-labeling
 
 `AnnotationAgent` (`agents/annotation.py`) runs an approved YOLO model over unlabeled images

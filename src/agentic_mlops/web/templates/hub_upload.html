@@ -1,0 +1,57 @@
+{% extends "hub_layout.html" %}
+{% from "hub_ui.html" import csrf %}
+{% block title %}Model Hub · {{ 'Edit metadata' if edit_id else 'Upload' }}{% endblock %}
+{% block hub_content %}
+{% set fields = form or {} %}
+{% set action = '/models/' ~ (edit_id | urlencode) ~ '/edit' if edit_id else '/models/new' %}
+{% set back = '/models/' ~ (edit_id | urlencode) if edit_id else '/me' %}
+<header class="page-header">
+  <h1>{{ 'Edit model metadata' if edit_id else 'Upload a model' }}</h1>
+  {% if edit_id %}<p class="hub-lede">Update the information on this private draft. The uploaded model file stays unchanged.</p>
+  {% else %}<p class="hub-lede">Add the model file and the details another hub member would need to assess it. It stays private until you publish it.</p>{% endif %}
+  <a href="{{ back }}" class="table-link">{{ 'Back to model' if edit_id else 'Back to my models' }}</a>
+</header>
+{% if error %}<p class="alert alert-error" role="alert" id="upload-error">{{ error }}</p>{% endif %}
+<section class="card" aria-labelledby="upload-heading">
+  <h2 class="card-title hub-heading" id="upload-heading">Model information</h2>
+  <form method="post" action="{{ action }}"{% if not edit_id %} enctype="multipart/form-data"{% endif %}{% if error %} aria-describedby="upload-error"{% endif %}>
+    {{ csrf(request.state.hub_csrf) }}
+    <div class="hub-field-pair">
+      <div class="form-group">
+        <label for="model-name">Model name (required)</label>
+        <input id="model-name" name="name" type="text" maxlength="120" value="{{ fields.get('name', '') }}" required placeholder="Concrete Crack Detector">
+      </div>
+      <div class="form-group">
+        <label for="model-version">Version (required)</label>
+        <input id="model-version" name="version" type="text" maxlength="60" value="{{ fields.get('version', '') }}" required placeholder="1.0.0">
+      </div>
+    </div>
+    <div class="form-group">
+      <label for="model-description">Description</label>
+      <textarea id="model-description" name="description" rows="4" maxlength="4000" aria-describedby="description-hint">{{ fields.get('description', '') }}</textarea>
+      <p class="hint" id="description-hint">Describe the intended use, inputs and known limitations. Required to publish.</p>
+    </div>
+    <div class="form-group">
+      <label for="model-results">Evaluation results</label>
+      <textarea id="model-results" name="results" rows="4" maxlength="6000" aria-describedby="results-hint">{{ fields.get('results', '') }}</textarea>
+      <p class="hint" id="results-hint">Include key metrics and the dataset or conditions used to measure them. Required to publish.</p>
+    </div>
+    <div class="form-group">
+      <label for="model-license">License or usage terms</label>
+      <textarea id="model-license" name="license" rows="2" maxlength="1000" aria-describedby="license-hint" placeholder="License name or usage terms">{{ fields.get('license', '') }}</textarea>
+      <p class="hint" id="license-hint">Required to publish. Share only files you can redistribute. Never upload secrets or private data.</p>
+    </div>
+    {% if not edit_id %}
+    <div class="form-group">
+      <label for="model-file">Model file (required)</label>
+      <input id="model-file" name="file" type="file" accept=".onnx,.safetensors,.pt" aria-describedby="file-hint" required>
+      <p class="hint" id="file-hint">Allowed formats: .onnx, .safetensors and .pt. Maximum {{ max_model_mib }} MiB. The hub stores downloads and does not execute this file{% if error %}; choose the file again before retrying{% endif %}.</p>
+    </div>
+    {% endif %}
+    <div class="hub-actions">
+      <button type="submit" class="btn btn-primary">{{ 'Save metadata' if edit_id else 'Upload private draft' }}</button>
+      <a href="{{ back }}" class="btn btn-secondary">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

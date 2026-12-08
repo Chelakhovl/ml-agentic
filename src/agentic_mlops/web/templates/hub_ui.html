@@ -1,0 +1,52 @@
+{% macro csrf(token) -%}
+  <input type="hidden" name="csrf_token" value="{{ token }}">
+{%- endmacro %}
+
+{% macro model_status(model) -%}
+  {% if model.published %}
+    <span class="badge badge-completed">Published</span>
+  {% else %}
+    <span class="badge badge-default">Private draft</span>
+  {% endif %}
+{%- endmacro %}
+
+{% macro rating(model) -%}
+  {% if model.rating_count %}
+    <span>{{ '%.1f' | format(model.rating_average) }} / 5
+      ({{ model.rating_count }} rating{{ 's' if model.rating_count != 1 }})</span>
+  {% else %}
+    <span class="muted">Not yet rated</span>
+  {% endif %}
+{%- endmacro %}
+
+{% macro card(model, personal=false) -%}
+<article class="card" aria-labelledby="model-card-{{ model.id }}">
+  <header>
+    <h2 class="hub-heading" id="model-card-{{ model.id }}">
+      <a class="table-link" href="/models/{{ model.id | urlencode }}">{{ model.name }}</a>
+    </h2>
+    <div class="hub-meta">
+      <span>Version {{ model.version }}</span>
+      {% if personal %}{{ model_status(model) }}{% else %}<span>By {{ model.owner_name }}</span>{% endif %}
+    </div>
+  </header>
+  {% if model.description %}<p class="hub-summary">{{ model.description }}</p>{% endif %}
+  <div class="hub-meta">
+    {% if model.license %}<span>{{ model.license }}</span>{% endif %}
+    {{ rating(model) }}
+  </div>
+  <div class="hub-actions">
+    <a class="btn btn-secondary" href="/models/{{ model.id | urlencode }}" aria-label="View {{ model.name }}, version {{ model.version }}">View model</a>
+  </div>
+</article>
+{%- endmacro %}
+
+{% macro pages(path, page, has_next, query='') -%}
+{% if page > 1 or has_next %}
+<nav class="pagination-actions hub-actions" aria-label="Model pages">
+  {% if page > 1 %}<a class="btn btn-secondary" rel="prev" href="{{ path }}?page={{ page - 1 }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}">Previous page</a>{% endif %}
+  <span class="muted" aria-current="page">Page {{ page }}</span>
+  {% if has_next %}<a class="btn btn-secondary" rel="next" href="{{ path }}?page={{ page + 1 }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}">Next page</a>{% endif %}
+</nav>
+{% endif %}
+{%- endmacro %}

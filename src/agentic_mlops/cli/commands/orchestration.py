@@ -399,3 +399,27 @@ def training_password_hash() -> None:
     except ValueError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from None
+
+
+def serve_hub(
+    state_dir: str = typer.Option("", "--state-dir", help="Private hub data directory."),
+    port: int = typer.Option(8080, "--port", min=1024, max=65535),
+    max_model_mib: int = typer.Option(100, "--max-model-mib", min=1, max=1024),
+) -> None:
+    """Run the standalone invite-only model hub on loopback."""
+    import os
+
+    try:
+        import uvicorn
+
+        from agentic_mlops.web.hub_app import MIB, create_hub_app
+
+        root = Path(state_dir) if state_dir else Path.home() / ".local/share/ml-agentic/hub"
+        app = create_hub_app(
+            root, os.environ.get("MLOPS_HUB_INVITE_CODE", ""),
+            max_model_bytes=max_model_mib * MIB,
+        )
+    except (ImportError, ValueError, OSError) as exc:
+        typer.echo(f"Cannot start model hub: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    uvicorn.run(app, host="127.0.0.1", port=port, proxy_headers=False)

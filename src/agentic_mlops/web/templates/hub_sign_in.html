@@ -1,0 +1,20 @@
+{% extends "hub_base.html" %}
+{% block title %}Sign in · Model Hub{% endblock %}
+{% block content %}
+<section class="card" style="max-width:28rem;margin:16px auto" aria-labelledby="hub-auth-title">
+  <h1 class="mb-2" id="hub-auth-title">Sign in to Model Hub</h1>
+  <p>Use your team account to view your models and inference runs.</p>
+  {% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ request.url_for('hub_sign_in') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <p class="form-group"><label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" maxlength="32"
+             value="{{ username }}" required></p>
+    <p class="form-group"><label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password"
+             maxlength="128" required></p>
+    <button class="btn btn-primary" type="submit">Sign in</button>
+  </form>
+  <p>Have an invite? <a href="{{ request.url_for('hub_register_page') }}">Create an account</a>.</p>
+</section>
+{% endblock %}

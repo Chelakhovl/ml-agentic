@@ -1,0 +1,41 @@
+{% extends "hub_base.html" %}
+{% block head %}
+  {{ super() }}
+  <style>
+    .hub-page { min-width: 0; }
+    .hub-page h1, .hub-page h2, .hub-page h3, .hub-page dd, .hub-page p,
+    .hub-page code, .hub-page summary { overflow-wrap: anywhere; }
+    .hub-page .hub-grid { display: grid; gap: 16px; align-items: stretch;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+    .hub-page .hub-grid > * { min-width: 0; margin: 0; }
+    .hub-page .hub-grid .card { display: flex; flex-direction: column; gap: 12px; }
+    .hub-page .hub-meta { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+      color: var(--muted); font-size: .9rem; }
+    .hub-page .hub-actions { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; }
+    .hub-page .hub-actions form { margin: 0; }
+    .hub-page .hub-grid .hub-actions { margin-top: auto; }
+    .hub-page .hub-facts { display: grid; gap: 12px 20px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+    .hub-page .hub-facts dt { color: var(--muted); font-size: .9rem; }
+    .hub-page .hub-facts dd { margin: 3px 0 0; }
+    .hub-page .hub-lede { max-width: 64ch; }
+    .hub-page .hub-prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .hub-page .hub-summary { display: -webkit-box; overflow: hidden;
+      -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+    .hub-page .hub-field-pair { display: grid; gap: 0 1rem;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+    .hub-page .hub-comment { border-top: 1px solid var(--border); padding: 14px 0 5px; }
+    .hub-page .hub-comment p { margin: .5rem 0; }
+    .hub-page .hub-sha { white-space: normal; word-break: break-all; }
+    .hub-page .hub-search { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+    .hub-page .hub-search .form-group { flex: 1 1 16rem; margin: 0; }
+    .hub-page .hub-heading { font-size: 1.05rem; }
+    .hub-page .hub-gap { margin-bottom: 14px; }
+    .hub-page input[type=file] { max-width: 100%; }
+  </style>
+{% endblock %}
+{% block content %}
+<div class="hub-page">
+  {% block hub_content %}{% endblock %}
+</div>
+{% endblock %}

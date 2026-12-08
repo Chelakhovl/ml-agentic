@@ -1,0 +1,48 @@
+{% extends "hub_layout.html" %}
+{% from "hub_ui.html" import card, pages %}
+{% block title %}Model Hub · Marketplace{% endblock %}
+{% block hub_content %}
+<header class="page-header">
+  <h1>Model Hub</h1>
+  <p class="hub-lede">Browse and download models published by members of this hub. Files are shared here, not run or hosted for inference.</p>
+  <nav class="hub-actions" aria-label="Model hub views">
+    <a href="/models/new" class="btn btn-primary">Upload a model</a>
+    <a href="/me" class="btn btn-secondary">My models</a>
+  </nav>
+</header>
+<section class="card" aria-labelledby="hub-search-title">
+  <h2 class="card-title hub-heading" id="hub-search-title">Find published models</h2>
+  <form method="get" action="/" class="hub-search" role="search">
+    <div class="form-group">
+      <label for="hub-query">Search models</label>
+      <input id="hub-query" name="q" type="search" value="{{ q or '' }}" placeholder="Model name or description">
+    </div>
+    <button type="submit" class="btn btn-primary">Search</button>
+    {% if q %}<a href="/" class="btn btn-secondary">Clear search</a>{% endif %}
+  </form>
+</section>
+{% if models %}
+{% if q %}<p class="hub-gap muted" role="status">Results for “{{ q }}”</p>{% endif %}
+<div class="hub-grid" aria-label="Published models">
+  {% for model in models %}{{ card(model) }}{% endfor %}
+</div>
+<div class="hub-gap"></div>
+{% else %}
+<section class="card empty-state">
+  {% if q %}
+  <h2 class="hub-heading">No models match “{{ q }}”</h2>
+  <p>Try a different search or browse all published models.</p>
+  <a href="/" class="btn btn-secondary">Clear search</a>
+  {% elif page > 1 %}
+  <h2 class="hub-heading">No models on this page</h2>
+  <p>Return to the first page to see available models.</p>
+  <a href="/" class="btn btn-secondary">Back to first page</a>
+  {% else %}
+  <h2 class="hub-heading">No published models yet</h2>
+  <p>Upload a model and publish it when you are ready to share it with hub members.</p>
+  <a href="/models/new" class="btn btn-primary">Upload a model</a>
+  {% endif %}
+</section>
+{% endif %}
+{{ pages('/', page, has_next, q) }}
+{% endblock %}
