@@ -11,6 +11,7 @@ from .._shared import (
     _print_deployment_result,
     _print_monitoring_result,
     console,
+    emit_json,
 )
 
 
@@ -205,7 +206,7 @@ def deploy_model(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_deployment_result(result)
 
@@ -325,7 +326,7 @@ def monitor(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_monitoring_result(result)
 
@@ -390,7 +391,7 @@ def ingest_hard_samples(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         if result.success:
             console.print(

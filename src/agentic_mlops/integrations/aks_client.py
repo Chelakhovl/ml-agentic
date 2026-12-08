@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 
 from agentic_mlops.contracts.docker import AksConfig
 from agentic_mlops.observability.logging import get_logger
@@ -40,6 +41,7 @@ class AksClient:
             self._base_cmd() + ["apply", "-f", "-"],
             input=manifest_yaml.encode(),
             check=True,
+            stdout=sys.stderr,
         )
 
     def get_service_url(self, namespace: str, service_name: str) -> str | None:

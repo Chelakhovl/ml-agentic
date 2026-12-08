@@ -12,6 +12,7 @@ them to a DeploymentOutput(success=False).
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 from agentic_mlops.observability.logging import get_logger
@@ -28,11 +29,12 @@ class DockerClient:
             ["docker", "build", "-t", tag, "."],
             cwd=str(context_dir),
             check=True,
+            stdout=sys.stderr,
         )
 
     def push(self, tag: str) -> None:
         logger.info("docker push", extra={"tag": tag})
-        subprocess.run(["docker", "push", tag], check=True)
+        subprocess.run(["docker", "push", tag], check=True, stdout=sys.stderr)
 
 
 class FakeDockerClient:

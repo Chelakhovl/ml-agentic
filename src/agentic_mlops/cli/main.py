@@ -6,6 +6,7 @@ import typer
 
 from agentic_mlops.observability.logging import configure_logging
 
+from ._shared import OutputCommand
 from .commands import data, deployment, orchestration, registry, training, utils
 
 app = typer.Typer(
@@ -24,48 +25,48 @@ def _setup(
 
 
 # Data commands
-app.command("validate-dataset")(data.validate_dataset)
-app.command("data-intake")(data.data_intake)
-app.command("structure-dataset")(data.structure_dataset)
-app.command("pseudo-label")(data.pseudo_label)
-app.command("label-qa")(data.label_qa)
-app.command("version-dataset")(data.version_dataset)
+app.command("validate-dataset", cls=OutputCommand)(data.validate_dataset)
+app.command("data-intake", cls=OutputCommand)(data.data_intake)
+app.command("structure-dataset", cls=OutputCommand)(data.structure_dataset)
+app.command("pseudo-label", cls=OutputCommand)(data.pseudo_label)
+app.command("label-qa", cls=OutputCommand)(data.label_qa)
+app.command("version-dataset", cls=OutputCommand)(data.version_dataset)
 
 # Training commands
-app.command("train")(training.train)
-app.command("evaluate")(training.evaluate)
-app.command("approve")(training.approve)
+app.command("train", cls=OutputCommand)(training.train)
+app.command("evaluate", cls=OutputCommand)(training.evaluate)
+app.command("approve", cls=OutputCommand)(training.approve)
 app.command("approve-training")(training.approve_training)
-app.command("register-model")(training.register_model)
-app.command("run-mvp")(training.run_mvp)
+app.command("register-model", cls=OutputCommand)(training.register_model)
+app.command("run-mvp", cls=OutputCommand)(training.run_mvp)
 
 # Deployment commands
-app.command("deploy-model")(deployment.deploy_model)
-app.command("monitor")(deployment.monitor)
-app.command("ingest-hard-samples")(deployment.ingest_hard_samples)
+app.command("deploy-model", cls=OutputCommand)(deployment.deploy_model)
+app.command("monitor", cls=OutputCommand)(deployment.monitor)
+app.command("ingest-hard-samples", cls=OutputCommand)(deployment.ingest_hard_samples)
 
 # Orchestration commands
-app.command("run-workflow")(orchestration.run_workflow)
+app.command("run-workflow", cls=OutputCommand)(orchestration.run_workflow)
 app.command("serve")(orchestration.serve)
 app.command("training-worker")(orchestration.training_worker)
 app.command("watch")(orchestration.watch_workflow)
 
 # Registry commands
-app.command("compare-models")(registry.compare_models)
+app.command("compare-models", cls=OutputCommand)(registry.compare_models)
 
 # Utility commands
 app.command("init")(utils.init)
-app.command("model-decision")(utils.model_decision)
-app.command("doctor")(utils.doctor)
-app.command("status")(utils.status)
-app.command("show-state")(utils.show_state)
-app.command("diff-runs")(utils.diff_runs)
+app.command("model-decision", cls=OutputCommand)(utils.model_decision)
+app.command("doctor", cls=OutputCommand)(utils.doctor)
+app.command("status", cls=OutputCommand)(utils.status)
+app.command("show-state", cls=OutputCommand)(utils.show_state)
+app.command("diff-runs", cls=OutputCommand)(utils.diff_runs)
 app.command("prune-runs")(utils.prune_runs)
 app.command("tag-run")(utils.tag_run)
 app.command("lint-config")(utils.lint_config)
 app.command("lint-docs")(utils.lint_docs)
-app.command("cost-report")(utils.cost_report)
-app.command("diff-configs")(utils.diff_configs)
+app.command("cost-report", cls=OutputCommand)(utils.cost_report)
+app.command("diff-configs", cls=OutputCommand)(utils.diff_configs)
 
 if __name__ == "__main__":
     app()

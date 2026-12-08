@@ -17,6 +17,7 @@ from .._shared import (
     _print_training_result,
     _resolve_mlflow,
     console,
+    emit_json,
 )
 
 
@@ -117,7 +118,7 @@ def train(
         mlflow_client.end_run(run_id, status=final_status)
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_training_result(result)
 
@@ -245,7 +246,7 @@ def evaluate(
         mlflow_client.end_run(run_id, status=final_status)
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_evaluation_result(result)
 
@@ -319,7 +320,7 @@ def approve(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_approval_result(result)
 
@@ -385,7 +386,7 @@ def approve_training(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_training_approval_result(result)
 
@@ -465,7 +466,7 @@ def register_model(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_registry_result(result)
 
@@ -603,7 +604,7 @@ def run_mvp(
     )
 
     if format == OutputFormat.json:
-        print(result.model_dump_json(indent=2))
+        emit_json(result.model_dump_json(indent=2))
     else:
         _print_mvp_summary(result)
 

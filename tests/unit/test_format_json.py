@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,12 +17,6 @@ runner = CliRunner()
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
-
-
-def _parse_json(output: str) -> dict:
-    """Extract JSON from CLI output that may contain leading log lines."""
-    idx = output.index("{")
-    return json.loads(output[idx:])
 
 
 def _training_config(path: Path) -> str:
@@ -109,7 +105,7 @@ class TestTrainFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "success" in data
 
     def test_json_has_no_rich_markup(self, tmp_path: Path) -> None:
@@ -128,8 +124,8 @@ class TestTrainFormatJson:
             ],
         )
         # Rich markup should not appear in raw JSON output
-        assert "[bold" not in result.output
-        assert "[green" not in result.output
+        assert "[bold" not in result.stdout
+        assert "[green" not in result.stdout
 
     def test_text_format_does_not_output_json(self, tmp_path: Path) -> None:
         ds = tmp_path / "dataset"
@@ -147,7 +143,7 @@ class TestTrainFormatJson:
         )
         # Text output should not be parseable as a top-level JSON object
         with pytest.raises((json.JSONDecodeError, ValueError)):
-            _parse_json(result.output)
+            json.loads(result.stdout)
 
 
 # ── evaluate --format json ────────────────────────────────────────────────────
@@ -167,7 +163,7 @@ class TestEvaluateFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "success" in data
 
     def test_json_contains_recommendation(self, tmp_path: Path) -> None:
@@ -183,7 +179,7 @@ class TestEvaluateFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "recommendation" in data
 
 
@@ -204,7 +200,7 @@ class TestDeployModelFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "success" in data
 
     def test_outputs_valid_json_on_blocked(self, tmp_path: Path) -> None:
@@ -223,7 +219,7 @@ class TestDeployModelFormatJson:
             ],
         )
         assert result.exit_code == 1
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert data["success"] is False
 
 
@@ -253,7 +249,7 @@ class TestRegisterModelFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "success" in data
 
     def test_json_contains_model_name(self, tmp_path: Path) -> None:
@@ -277,7 +273,7 @@ class TestRegisterModelFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert data.get("model_name") == "my-special-model"
 
 
@@ -303,7 +299,7 @@ class TestRunMvpFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "success" in data
 
     def test_json_contains_step_statuses(self, tmp_path: Path) -> None:
@@ -324,7 +320,7 @@ class TestRunMvpFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "message" in data
         assert "artifacts" in data
 
@@ -346,7 +342,7 @@ class TestRunMvpFormatJson:
             ],
         )
         with pytest.raises((json.JSONDecodeError, ValueError)):
-            _parse_json(result.output)
+            json.loads(result.stdout)
 
 
 # ── run-workflow --format json ────────────────────────────────────────────────
@@ -381,7 +377,7 @@ class TestRunWorkflowFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "success" in data
 
     def test_json_contains_status(self, tmp_path: Path) -> None:
@@ -400,7 +396,7 @@ class TestRunWorkflowFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "status" in data
 
 
@@ -415,7 +411,7 @@ class TestValidateDatasetFormatJson:
             app,
             ["validate-dataset", str(ds), "--format", "json"],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "success" in data
 
     def test_json_contains_status(self, tmp_path: Path) -> None:
@@ -425,7 +421,7 @@ class TestValidateDatasetFormatJson:
             app,
             ["validate-dataset", str(ds), "--format", "json"],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "status" in data or "success" in data
 
     def test_text_format_not_json(self, tmp_path: Path) -> None:
@@ -433,7 +429,7 @@ class TestValidateDatasetFormatJson:
         make_valid_dataset(ds)
         result = runner.invoke(app, ["validate-dataset", str(ds)])
         with pytest.raises((json.JSONDecodeError, ValueError)):
-            _parse_json(result.output)
+            json.loads(result.stdout)
 
 
 # ── data-intake --format json ─────────────────────────────────────────────────
@@ -459,7 +455,7 @@ class TestDataIntakeFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "success" in data
 
     def test_json_contains_dataset_name(self, tmp_path: Path) -> None:
@@ -475,7 +471,7 @@ class TestDataIntakeFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert data.get("dataset_name") == "my_dataset" or "success" in data
 
 
@@ -494,7 +490,7 @@ class TestLabelQAFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "success" in data
 
     def test_json_not_text(self, tmp_path: Path) -> None:
@@ -505,7 +501,7 @@ class TestLabelQAFormatJson:
             ["label-qa", str(ds), "--output-dir", str(tmp_path / "qa_out")],
         )
         with pytest.raises((json.JSONDecodeError, ValueError)):
-            _parse_json(result.output)
+            json.loads(result.stdout)
 
 
 # ── version-dataset --format json ─────────────────────────────────────────────
@@ -525,7 +521,7 @@ class TestVersionDatasetFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "success" in data
 
     def test_json_contains_version(self, tmp_path: Path) -> None:
@@ -541,7 +537,7 @@ class TestVersionDatasetFormatJson:
                 "--format", "json",
             ],
         )
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "version" in data or "dataset_name" in data or "success" in data
 
 
@@ -551,22 +547,79 @@ class TestVersionDatasetFormatJson:
 class TestDoctorFormatJson:
     def test_outputs_valid_json(self) -> None:
         result = runner.invoke(app, ["doctor", "--no-tools", "--format", "json"])
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "checks" in data
 
     def test_json_contains_summary_counts(self) -> None:
         result = runner.invoke(app, ["doctor", "--no-tools", "--format", "json"])
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "num_ok" in data
         assert "num_warnings" in data
         assert "num_errors" in data
 
     def test_json_overall_status_present(self) -> None:
         result = runner.invoke(app, ["doctor", "--no-tools", "--format", "json"])
-        data = _parse_json(result.output)
+        data = json.loads(result.stdout)
         assert "overall_status" in data
 
     def test_text_format_not_json(self) -> None:
         result = runner.invoke(app, ["doctor", "--no-tools"])
         with pytest.raises((json.JSONDecodeError, ValueError)):
-            _parse_json(result.output)
+            json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("log_flags", [[], ["--json-logs"]])
+def test_subprocess_log_stream_is_separate(tmp_path: Path, log_flags: list[str]) -> None:
+    ds = tmp_path / "dataset"
+    make_valid_dataset(ds)
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "agentic_mlops.cli.main", *log_flags,
+            "validate-dataset", str(ds), "--format", "json",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    assert json.loads(result.stdout)["success"] is True
+    assert "Starting dataset validation" in result.stderr
+    if log_flags:
+        assert json.loads(result.stderr.splitlines()[0])["level"] == "INFO"
+
+
+def test_subprocess_pre_result_warning_stays_on_stderr(tmp_path: Path) -> None:
+    # model-decision emits a Rich warning before processing its report.
+    report = tmp_path / "evaluation.json"
+    report.write_text("{}", encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "agentic_mlops.cli.main",
+            "model-decision", str(report), "--auto-baseline", "--format=json",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert isinstance(json.loads(result.stdout), dict)
+    assert "no registered models found" in result.stderr
+
+
+def test_subprocess_invalid_input_uses_stderr(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "agentic_mlops.cli.main",
+            "compare-models", "only-one-report.json", "--format", "json",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "Provide at least two report paths" in result.stderr

@@ -30,7 +30,7 @@ class _JsonFormatter(logging.Formatter):
 
 def configure_logging(level: str = "INFO", json_format: bool = True) -> None:
     """Configure root logger once at application startup."""
-    handler = logging.StreamHandler(sys.stdout)
+    handler = logging.StreamHandler(sys.stderr)
     if json_format:
         handler.setFormatter(_JsonFormatter())
     logging.basicConfig(
