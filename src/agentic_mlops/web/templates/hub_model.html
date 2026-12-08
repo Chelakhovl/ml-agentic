@@ -51,6 +51,18 @@
 </section>
 {% endif %}
 
+{% if own and provenance %}
+<section class="card hub-gap">
+  <h2 class="card-title hub-heading">Dashboard provenance</h2>
+  <p>This provenance is visible only to you. The Hub does not rerun evaluation.</p>
+  <dl class="hub-facts">
+    <div><dt>Workflow</dt><dd>{{ provenance.workflow_id }}</dd></div>
+    <div><dt>Dataset version</dt><dd>{{ provenance.dataset_version or 'Not recorded' }}</dd></div>
+    <div><dt>Dashboard approver</dt><dd>{{ provenance.approver }}</dd></div>
+    <div><dt>Evaluation fingerprint</dt><dd><code class="hub-sha">{{ provenance.report_sha256 }}</code></dd></div>
+  </dl>
+</section>
+{% endif %}
 <div class="hub-grid hub-gap">
   <section class="card" aria-labelledby="model-description-title">
     <h2 class="card-title hub-heading" id="model-description-title">About this model</h2>

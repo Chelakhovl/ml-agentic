@@ -198,6 +198,10 @@ def serve(
             "Also readable from DASHBOARD_OIDC_CLIENT_ID."
         ),
     ),
+    hub_bridge_dir: str = typer.Option(
+        "", "--hub-bridge-dir", envvar="MLOPS_HUB_BRIDGE_DIR",
+        help="Opt-in private same-host Dashboard/Hub handoff directory.",
+    ),
     training_catalog: str = typer.Option(
         "", "--training-catalog", envvar="DASHBOARD_TRAINING_CATALOG",
         help="Opt-in catalog of trusted local training profiles; requires Basic Auth and loopback.",
@@ -244,6 +248,7 @@ def serve(
             oidc_client_id=oidc_client_id,
             require_auth=require_auth,
             **({"training_catalog": training_catalog} if training_catalog else {}),
+            **({"hub_bridge_dir": hub_bridge_dir} if hub_bridge_dir else {}),
             **({"training_accounts": training_accounts} if training_accounts else {}),
         )
     except (RuntimeError, ImportError, OSError, ValueError) as exc:
@@ -405,6 +410,10 @@ def serve_hub(
     state_dir: str = typer.Option("", "--state-dir", help="Private hub data directory."),
     port: int = typer.Option(8080, "--port", min=1024, max=65535),
     max_model_mib: int = typer.Option(100, "--max-model-mib", min=1, max=1024),
+    hub_bridge_dir: str = typer.Option(
+        "", "--hub-bridge-dir", envvar="MLOPS_HUB_BRIDGE_DIR",
+        help="Opt-in private same-host Dashboard/Hub handoff directory.",
+    ),
 ) -> None:
     """Run the standalone invite-only model hub on loopback."""
     import os
@@ -418,6 +427,7 @@ def serve_hub(
         app = create_hub_app(
             root, os.environ.get("MLOPS_HUB_INVITE_CODE", ""),
             max_model_bytes=max_model_mib * MIB,
+            **({"bridge_dir": hub_bridge_dir} if hub_bridge_dir else {}),
         )
     except (ImportError, ValueError, OSError) as exc:
         typer.echo(f"Cannot start model hub: {exc}", err=True)

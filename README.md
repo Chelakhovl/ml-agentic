@@ -580,19 +580,13 @@ After review, feed accepted labels through `structure-dataset` → `version-data
 
 ## Active Learning Loop
 
-The full feedback cycle is illustrated in `examples/active_learning_loop.py`:
+Use the [reviewed feedback workflow](examples/feedback-loop/README.md) to turn monitoring
+signals into candidate evidence. `agentic-mlops feedback` queues hard samples for human
+review, creates a pinned training-dataset version, and compares a candidate against its
+baseline on an independent holdout. It never approves or deploys a model.
 
-1. **Monitor** a live endpoint — `agentic-mlops monitor predictions.jsonl` finds low-confidence
-   and zero-detection images, writing `hard_samples_manifest.json`.
-2. **Ingest hard samples** — `agentic-mlops ingest-hard-samples manifest.json` stages the raw
-   images and runs `DataIntakeAgent` over them.
-3. **Structure and version** — `agentic-mlops structure-dataset` + `agentic-mlops version-dataset`
-   produce a new, clean dataset version with full lineage.
-4. **Retrain** — `agentic-mlops run-workflow` launches the next training iteration, optionally
-   chaining through all 11 pipeline steps including the H4 and H5 human gates.
-
-The web dashboard's monitoring detail page shows a ready-to-copy `ingest-hard-samples` command
-whenever hard samples are present in a run's monitoring report.
+The monitoring dashboard's `ingest-hard-samples` command only stages images; it does not
+review or label them.
 
 ---
 

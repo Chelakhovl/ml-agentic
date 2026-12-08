@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -56,6 +57,12 @@ CREATE TABLE IF NOT EXISTS comments (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS comments_model_created ON comments(model_id, created_at);
+CREATE TABLE IF NOT EXISTS hub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bridge_imports (
+    handoff_id TEXT PRIMARY KEY,
+    model_id TEXT UNIQUE NOT NULL,
+    provenance TEXT NOT NULL
+);
 """
 _MODELS = """
 SELECT m.id, m.owner_id, m.owner_name, m.name, m.version, m.description, m.results,
@@ -162,6 +169,10 @@ class HubStore:
                 pass
         with closing(self._connect()) as db, db:
             db.executescript(_SCHEMA)
+            db.execute("INSERT OR IGNORE INTO hub_meta VALUES ('installation', ?)", (uuid4().hex,))
+            self.installation_id = db.execute(
+                "SELECT value FROM hub_meta WHERE key = 'installation'"
+            ).fetchone()[0]
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.db_path, timeout=10)
@@ -180,6 +191,10 @@ class HubStore:
         license: str,
         artifact: BinaryIO,
         original_name: str,
+        *,
+        bridge_id: str | None = None,
+        provenance: dict | None = None,
+        expected_sha256: str | None = None,
     ) -> dict:
         """Add one private model; copy its bytes once and never open it as a model."""
         if type(owner_id) is int and owner_id > 0:
@@ -191,6 +206,16 @@ class HubStore:
         owner_name = _clean(owner_name, "Owner name", 160, required=True)
         fields = _metadata(name, version, description, results, license)
         filename = _download_filename(original_name)
+        if bridge_id:
+            with closing(self._connect()) as db:
+                receipt = db.execute(
+                    "SELECT model_id FROM bridge_imports WHERE handoff_id = ?", (bridge_id,)
+                ).fetchone()
+            if receipt:
+                original = self.get_model(receipt["model_id"], owner_id)
+                if original and str(original["owner_id"]) == str(owner_id):
+                    return original
+                raise HubValidationError("This handoff already imported a draft.")
         model_id = uuid4().hex
         target = self.artifact_path({"id": model_id})
         temporary: Path | None = None
@@ -221,6 +246,10 @@ class HubStore:
                 f.flush()
                 os.fsync(f.fileno())
 
+            if expected_sha256 and digest.hexdigest() != expected_sha256:
+                raise HubValidationError(
+                    "The staged artifact does not match its verified fingerprint."
+                )
             with closing(self._connect()) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 used = db.execute(
@@ -246,6 +275,12 @@ class HubStore:
                         _utc_now(),
                     ),
                 )
+                if bridge_id:
+                    db.execute(
+                        "INSERT INTO bridge_imports(handoff_id, model_id, provenance) "
+                        "VALUES(?, ?, ?)",
+                        (bridge_id, model_id, json.dumps(provenance, allow_nan=False)),
+                    )
                 os.replace(temporary, target)
                 moved = True
         except sqlite3.IntegrityError as exc:
@@ -264,6 +299,15 @@ class HubStore:
         result = self.get_model(model_id, owner_id)
         assert result is not None
         return result
+
+    def import_provenance(self, model_id: str, owner_id: Identity) -> dict | None:
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT i.provenance FROM bridge_imports i JOIN models m ON m.id = i.model_id "
+                "WHERE m.id = ? AND m.owner_id = ?",
+                (model_id, owner_id),
+            ).fetchone()
+            return json.loads(row["provenance"]) if row else None
 
     def artifact_path(self, row: dict) -> Path:
         """Resolve an authorized database row to its opaque blob; no filename is trusted."""

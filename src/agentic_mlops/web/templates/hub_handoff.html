@@ -1,0 +1,36 @@
+{% extends "hub_layout.html" %}
+{% from "hub_ui.html" import csrf %}
+{% block title %}Model Hub · Import from Dashboard{% endblock %}
+{% block hub_content %}
+<header class="page-header">
+  <h1>Import from Dashboard</h1>
+  <p class="hub-lede">Only your signed-in Hub account can import an artifact paired here. Imports are always private drafts.</p>
+</header>
+<section class="card hub-gap">
+  {% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
+  {% if code %}
+  <p>Copy this code into your approved Dashboard run. It expires in 15 minutes; do not share it.</p>
+  <p><code class="hub-sha">{{ code }}</code></p>
+  {% else %}
+  <form method="post" action="/me/handoff/pair">
+    {{ csrf(request.state.hub_csrf) }}
+    <button type="submit" class="btn btn-primary">Generate one-time pairing code</button>
+  </form>
+  {% endif %}
+  <p class="hub-gap"><a href="/me/handoff">Refresh incoming runs</a> · <a href="/me">Back to My models</a></p>
+</section>
+{% for run in incoming %}
+<section class="card hub-gap">
+  <h2 class="card-title hub-heading">{{ run.profile }}</h2>
+  <p>{{ run.workflow_id }}{% if run.dataset_version %} · Dataset {{ run.dataset_version }}{% endif %}</p>
+  <p class="hub-prose">Approved by {{ run.approver }} in the Dashboard. Fingerprint:</p>
+  <code class="hub-sha">{{ run.artifact_sha256 }}</code>
+  <form method="post" action="/me/handoff/{{ run.id }}/import" class="hub-gap">
+    {{ csrf(request.state.hub_csrf) }}
+    <button type="submit" class="btn btn-primary">Import as private draft</button>
+  </form>
+</section>
+{% else %}
+<p class="muted">No approved runs are ready to import yet.</p>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Send a private draft · MLOps{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>Send to Model Hub</h1>
+  <p>Transfer the evaluated model from <code>{{ workflow_id }}</code> into your private drafts.</p>
+</header>
+<section class="card">
+  {% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
+  {% if sent %}
+  <p class="alert alert-success" role="status">Ready to import. Return to Model Hub and confirm the draft. No model was published.</p>
+  {% else %}
+  <p>In your own Model Hub account, open My models → Import from Dashboard and generate a pairing code. Codes expire in 15 minutes. Do not share the code.</p>
+  <form method="post" action="/training/{{ workflow_id | urlencode }}/hub">
+    <div class="form-group">
+      <label for="pairing-code">One-time Hub pairing code</label>
+      <input name="pairing_code" id="pairing-code" autocomplete="off" required maxlength="64" spellcheck="false">
+    </div>
+    <button type="submit" class="btn btn-primary">Prepare private draft</button>
+  </form>
+  {% endif %}
+  <p><a href="/training/{{ workflow_id | urlencode }}">Back to training run</a></p>
+</section>
+{% endblock %}

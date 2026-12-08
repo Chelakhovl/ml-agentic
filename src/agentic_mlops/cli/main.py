@@ -7,7 +7,7 @@ import typer
 from agentic_mlops.observability.logging import configure_logging
 
 from ._shared import OutputCommand
-from .commands import data, deployment, orchestration, registry, training, utils
+from .commands import data, deployment, feedback, orchestration, registry, training, utils
 
 app = typer.Typer(
     name="agentic-mlops",
@@ -54,6 +54,7 @@ app.command("training-password-hash")(orchestration.training_password_hash)
 app.command("watch")(orchestration.watch_workflow)
 
 # Registry commands
+app.add_typer(feedback.app, name="feedback")
 app.command("compare-models", cls=OutputCommand)(registry.compare_models)
 
 # Utility commands

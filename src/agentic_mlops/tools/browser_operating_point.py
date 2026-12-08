@@ -62,7 +62,13 @@ def _targets(path: Path) -> list[Detection]:
 
 
 def measure_holdout(
-    holdout: Path, training: Path, weights: Path, policy: OperatingPointPolicy, *, imgsz: int
+    holdout: Path,
+    training: Path,
+    weights: Path,
+    policy: OperatingPointPolicy,
+    *,
+    imgsz: int,
+    expected_classes: list[str] | None = None,
 ) -> tuple[OperatingPointReport, float]:
     """Produce model-bound evidence and observed warm CPU p95 for a trusted holdout."""
     from ultralytics import YOLO
@@ -87,6 +93,14 @@ def measure_holdout(
 
     model_hash = sha256(weights)
     model = YOLO(str(weights))
+    if expected_classes is not None:
+        index_to_class = model.names
+        if isinstance(index_to_class, dict):
+            model_classes = [index_to_class.get(i) for i in range(len(index_to_class))]
+        else:
+            model_classes = index_to_class
+        if model_classes != expected_classes:
+            raise ValueError(f"Checkpoint class ordering differs from the holdout: {weights.name}")
     kwargs = {
         "imgsz": imgsz,
         "conf": policy.confidence,

@@ -102,6 +102,14 @@
   </ul>
 </div>
 {% endif %}
+{% if request.app.state.hub_bridge and job.status == 'approved'
+      and request.state.training_role | default('') == 'approver' %}
+<section class="card">
+  <h2 class="card-title">Model Hub</h2>
+  <p>The approver who recorded this decision can send it to their linked Hub account as a private draft.</p>
+  <a class="btn btn-secondary" href="/training/{{ job.id }}/hub">Send to Model Hub</a>
+</section>
+{% endif %}
 <p><a href="/training">Back to local training</a></p>
 {% endblock %}
 {% block scripts %}
