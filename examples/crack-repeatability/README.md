@@ -13,7 +13,7 @@ local_reproducibility:
   mosaic: 0.0
 ```
 
-This selects CPU, disables mixed precision and dataset image caching, and writes
+This selects CPU, disables mixed precision, dataset image caching, and training plots, and writes
 `reproducibility.json` in training artifacts with the requested settings,
 Python and package versions, and SHA-256 of the local starting checkpoint,
 dataset YAML, and emitted model files. An automatically fetched model resolves
@@ -22,11 +22,29 @@ weights for a repeatability test. Browser jobs additionally pin the dataset and
 configuration bytes in their run snapshot. These controls do not promise the
 same results on another operating system, machine, package version or device.
 
-## Protocol
+## What was verified
+
+See [RESULTS.md](RESULTS.md) for the completed small CPU repeatability proof and
+unseen holdout. The larger YOLO11n 256/512 study below is a runnable protocol,
+not a benchmark that completed.
+
+After the archive preparation commands below, use this shorter run to repeat the
+verified smoke experiment. It generates its own tiny YOLO architecture and
+initial checkpoint; the official YOLO11n weights are only needed by the larger
+protocol.
+
+```sh
+PYTHONHASHSEED=42 OMP_NUM_THREADS=1 YOLO_AUTOINSTALL=false \
+  python examples/crack-repeatability/smoke.py "$WORK/smoke" train "$WORK/train"
+python examples/crack-repeatability/smoke.py "$WORK/smoke" verify
+python examples/crack-repeatability/smoke.py "$WORK/smoke" score "$WORK/dev" "$WORK/masonry"
+```
+
+## Larger YOLO11n protocol
 
 - Training and development: [NCCD-PF v1.0](https://zenodo.org/records/8215100),
-  Karolina Tomaszkiewicz and Tomasz Owerko, CC BY 4.0. Choose 110 positive and 110
-  clean examples for training and 36 of each for development; split by contiguous
+  Karolina Tomaszkiewicz and Tomasz Owerko, CC BY 4.0. Choose 24 positive and 24
+  clean examples for training and 12 of each for development; split by contiguous
   filename blocks to reduce adjacent-patch leakage. Exact duplicates are
   excluded. The release has no source-scene IDs, so development is not evidence
   of site independence. A nonempty mask yields one union box and an empty mask
@@ -40,7 +58,7 @@ same results on another operating system, machine, package version or device.
   mask pixels. This probes generalization from narrow concrete defects to UK
   residential masonry; the balanced sample does not estimate real-world
   prevalence or represent a validated structural inspection.
-- Two separate 256-pixel training runs start from the same pinned YOLO11n
+- Two separate 256-pixel, three-epoch training runs start from the same pinned YOLO11n
   checkpoint. Compare state-dict tensor bytes and per-epoch metrics; timing and
   archive metadata are intentionally not part of that equality. One additional
   512-pixel model tests whether training at higher resolution helps. The
@@ -70,7 +88,8 @@ python -m pip install -e ".[vision]" "ultralytics==8.3.228"
 
 Download archives from the dataset publishers into `$WORK` (outside the repo).
 Use the files and publisher digests below. No photos, labels, downloaded
-checkpoints or newly trained weights are included in the repository.
+checkpoints or newly trained weights are included in the repository. Ultralytics
+and its checkpoints have separate licensing terms.
 
 | File | Source | Digest |
 | --- | --- | --- |
@@ -89,7 +108,7 @@ python examples/crack-repeatability/prepare.py masonry "$WORK/masonry_masks.zip"
 python examples/crack-repeatability/experiment.py "$WORK" external
 ```
 
-For the recorded external run, only required photo entry byte ranges were
+For the recorded smoke holdout, only required photo entry byte ranges were
 downloaded because the complete photo archive was large. HTTP response ranges
 and each selected member's normal ZIP CRC were verified. The full photo archive
 MD5 was not verified on that partial copy. The complete mask and NCCD-PF

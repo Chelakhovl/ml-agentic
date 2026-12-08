@@ -1,0 +1,434 @@
+[
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_461.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_461.png",
+    "split": "val",
+    "sha256": "375b77a16a4e8218ef574e2170485c022e2eef470ebc927ccccfa610433f618e"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3625.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3625.png",
+    "split": "train",
+    "sha256": "a27113672422dfdc27ad67d4f34e70ab1a598dd4ece72f76d1f2f482704d9f4a"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_5277.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_5277.png",
+    "split": "train",
+    "sha256": "432574d11af4970edbfb38c333c7b4670cf5ea9fc359e8beb31c71cb439666e1"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_1804.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_1804.png",
+    "split": "train",
+    "sha256": "be76d9079b63de94409d62c82c0d0cbc93445c1f05c1aabf0f6d80c3e466f21d"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4205.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4205.png",
+    "split": "train",
+    "sha256": "0058328d86a53d5cdc9a30c3b0aa9d63637a73832bc8728fe516370698acf54a"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4334.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4334.png",
+    "split": "train",
+    "sha256": "335d7d3566330329257d45457d79b28576b0514d51a1344ea94522f8836ff070"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2111.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2111.png",
+    "split": "train",
+    "sha256": "a3faeed15cd009d7d05a87b8590cfae94fcc120d9128e49661dbb0fd259eeb4d"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_1024.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_1024.png",
+    "split": "train",
+    "sha256": "45287c1f2990429790638d32d1c0c956bc169f838b95a033362263239f3fadea"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2490.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2490.png",
+    "split": "val",
+    "sha256": "9796828dcdb733fbd664913e3364293d9e719dd007753158c478dfb209854367"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_1212.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_1212.png",
+    "split": "train",
+    "sha256": "e967c5d06d6e3ffac5288cbf3d02e00edcd7a48a767b13bb09f00686557c1392"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_617.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_617.png",
+    "split": "train",
+    "sha256": "c33ea4d7d012d7aaf094f49bae8854338e1b3c94c4a1e7384d5a23ee7b275580"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_809.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_809.png",
+    "split": "train",
+    "sha256": "dca8a545ed9f38411676b4947298961bcccfbd46a81c47c007a9b8d66f862020"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2632.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2632.png",
+    "split": "train",
+    "sha256": "ac23a2047217d4e2afc0618278edced9cadfe76799caeb8bd0aaff137a876dd0"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2275.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2275.png",
+    "split": "train",
+    "sha256": "05fa29c964d64892e30e08bea2326d3568df7387b2f3c17a3a9931e20aa13fdf"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_429.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_429.png",
+    "split": "val",
+    "sha256": "7bd11f68c0aee26c81509497b83571e605fa82ff2884de953ca6eb02b58cb0c1"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_116.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_116.png",
+    "split": "train",
+    "sha256": "e7507303690b02fa5061cf78a0933a69cb37bcc8379b70497890fbc6372eef1a"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3043.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3043.png",
+    "split": "train",
+    "sha256": "62cee1e1dec59f1ba6be9c8b6182def0870c17b59daa4107ccc82b7f53bab5aa"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_739.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_739.png",
+    "split": "train",
+    "sha256": "2a72f81655604943ebc58f41566de0fc9d2fb13bb6f92148fd0942ed9ff3e473"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3954.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3954.png",
+    "split": "val",
+    "sha256": "5c538db4588560e6e346c548a8d9760d8c653a2dffe80359ad8a06fe59f4e7cd"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2057.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2057.png",
+    "split": "train",
+    "sha256": "fb2f631a8538fc1cb68e8048b1dd07157191a7ed49ddcf5d103662e5c2389da9"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2278.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2278.png",
+    "split": "train",
+    "sha256": "2c50f79eea47118cd1e3ad20152eb75ddf04b961808281f6a83d01ab852de2f0"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2672.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2672.png",
+    "split": "train",
+    "sha256": "126642ac5f50c546cd8d9b998c8fd8f0bbbf22ba95cde6bb42ae8451d2100b86"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_40.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_40.png",
+    "split": "train",
+    "sha256": "705188f76065f238fb801f82acf92810c805f73c06b95d239a9065447324377b"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2706.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2706.png",
+    "split": "train",
+    "sha256": "3caf67e17b5ebf4fd6eaa4f1f2191aa98007e0c2bd1d2110e02be50173f4ff6a"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4531.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4531.png",
+    "split": "train",
+    "sha256": "3428f13e7aaf08628ec8d1e1b0430d3010249bf04ddba51bf204cbeeb2d061d4"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_5074.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_5074.png",
+    "split": "train",
+    "sha256": "2097028df1cfdf9ce5dd57b4c38976c28ff8fb208d9ddd66b190f3928f6f4695"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4149.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4149.png",
+    "split": "train",
+    "sha256": "5e3faa418cfd5c46fbe7c69089946d87227b575f2588a3689145cc554ccee8ed"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4013.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4013.png",
+    "split": "train",
+    "sha256": "85c772b8fc87484796a4dce123291d51fdf9b9e3b18e40baa2cb6c8c2474b4ee"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2304.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2304.png",
+    "split": "train",
+    "sha256": "13c0c9c9eddbb1eac63416fb6aaa94f53ced338a41d8cf0962762a2633e4266b"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2891.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2891.png",
+    "split": "train",
+    "sha256": "efbbec0569a7eda6fdc1a50e863aa82e033b13e2d69a7fd89bf28754767a0275"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3887.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3887.png",
+    "split": "train",
+    "sha256": "8e99a4147a78dbac983571cab7a198f8677e98e048f8f851b82a00ad0b76c010"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2901.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2901.png",
+    "split": "val",
+    "sha256": "98614900d2d99104a898ed53f68f633aab843aed5ad8db79ae59eebe155c12ea"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3272.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3272.png",
+    "split": "train",
+    "sha256": "8e62defe4704d3fb698cc37fbf8560589bd29bb218d435514f0cea10424590d4"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_941.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_941.png",
+    "split": "val",
+    "sha256": "67f3c4bd4bc1d0f458997248a614cf2e701d8f39ac7c43324097a5384dce1519"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_1326.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_1326.png",
+    "split": "train",
+    "sha256": "48407cf445801b856dbc5820270b9a9198d37df8ec754ecd1ee4d94374c370d4"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_23.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_23.png",
+    "split": "train",
+    "sha256": "b9ef87859cd7b9f9d80d41d803ec13de18e9c4a0a9684e530f40fde1b92216d6"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3949.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3949.png",
+    "split": "val",
+    "sha256": "f3d2662c6cd9338c68dc2fc71618559bc515f3119220f2712c7cbecfa47628e4"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_404.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_404.png",
+    "split": "val",
+    "sha256": "929f08a5a6c113473378b7009165a43969afb33a0b624288129e36f698b85846"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_918.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_918.png",
+    "split": "val",
+    "sha256": "f60bec897041f1377c6a2161b7d6fbc277b1f31456d0b15402cd048b1955fe21"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4481.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4481.png",
+    "split": "val",
+    "sha256": "948fa319a4b42f57cb7405649ffc4e92301e9dfcdc01345a9dd18c67ff9b964a"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2191.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2191.png",
+    "split": "train",
+    "sha256": "88cec44465e3749edf708c45088c3e7e63c671868d1ec2d1b348ce2e4e20662b"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2401.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2401.png",
+    "split": "val",
+    "sha256": "236a8ac55332cca9735e560394a0b4ee6a334659f799d27c54d55ee1e96beee8"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_907.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_907.png",
+    "split": "val",
+    "sha256": "f3b975a7098f8236e0e6b928cfb429f3359d4fd00ebf361721ddb66ed3cbe662"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_1396.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_1396.png",
+    "split": "train",
+    "sha256": "20f369d15e250de2b8d68fa8a6c9c2abde0afca54cb3bab2ff9367dadab21dc3"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2069.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2069.png",
+    "split": "train",
+    "sha256": "66a1ae714e2da9f5bd272b09ead1be02bbd9e36ddcbb042ad0f8bfbce1cb53ba"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2506.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2506.png",
+    "split": "train",
+    "sha256": "fabce481f4618bf1f2abcecac7fe5bfb3286343f18d85eb76e7ed3f83166cc93"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3982.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3982.png",
+    "split": "val",
+    "sha256": "c754b8573222c33982092f484ea3d1894e9ecf76565a6b684d0e5895b1295cec"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2462.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2462.png",
+    "split": "val",
+    "sha256": "8e74200a5071f7f2abcb5aae51e475ed0f7e7c343cb7ee6fbc5ffccc7858b627"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2969.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2969.png",
+    "split": "val",
+    "sha256": "611b6918b347091fa33904746da7589a9f7d832bff48cf1f21730b2d130ae5e0"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_1533.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_1533.png",
+    "split": "train",
+    "sha256": "9e188b52b6e104fd536d6d7670c41ee0952a24cec752d2196cc478b0dc4b553b"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4447.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4447.png",
+    "split": "val",
+    "sha256": "2710bb8fe3b45cbe6400ef78153ccd1b620677a3d924d81b56d59efbf2976495"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_610.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_610.png",
+    "split": "train",
+    "sha256": "db292de6804c92705b57b978691c3f606eadaad83f60c08736bd47431e4045f3"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_219.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_219.png",
+    "split": "train",
+    "sha256": "20e330ad0e85068c72b0a1214c59425263b07c33213c4255a4f2ca65b298a4f8"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3862.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3862.png",
+    "split": "train",
+    "sha256": "b20e10ad1cfa31e1f13cafb26bc9603cf0f9c6c827c091bd1b8b5fb4662c5707"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_648.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_648.png",
+    "split": "train",
+    "sha256": "3a157d4c08e7a93eb7fb06900c074f22c19f8b882351b1e1344aceee5f897023"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4956.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4956.png",
+    "split": "val",
+    "sha256": "227f1d1dfb8347214f41df354b358819a494bcd2f1ec900c08b454dfc94b415b"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3085.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3085.png",
+    "split": "train",
+    "sha256": "fb22ed059f14a7560c79dd7d4e5cb709008e52ed8716ee2699c19e5acf535926"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2813.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2813.png",
+    "split": "train",
+    "sha256": "97a5f61c1743965db4ccbd15edfcfeb409ace5780db31f2fe5ccd3dca81924dc"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2307.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2307.png",
+    "split": "train",
+    "sha256": "abd516ad8cf5206a7244136b05615b3124c6dc1f699851c57753f859ac1f8067"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3424.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3424.png",
+    "split": "val",
+    "sha256": "1892cc1f93e4a151d12fae05c85ecac856f6047a96a7e6e07fdf5400b696b1d0"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4094.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4094.png",
+    "split": "train",
+    "sha256": "e271b4864aef32832e301c21288239c432109e2a0989c9b49ed66644b8231cf2"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3817.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3817.png",
+    "split": "train",
+    "sha256": "7b95c59e7f2bb3e226f9778a30f16999777fa60897ec5342498a46656106352d"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4460.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4460.png",
+    "split": "val",
+    "sha256": "431e5aa87a48f22b786c1b98f5adfb66f8cf2f789f9e561d4cd5c00276133a76"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_934.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_934.png",
+    "split": "val",
+    "sha256": "951603216f8e40fa0b582c8eb43af41654f2d366e1bc48778de37398e6601606"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4288.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4288.png",
+    "split": "train",
+    "sha256": "c1eb0df4fbc49ab99c98bed435c4c9ce13fbb66232d4a4b0d2bc6994b9b3fa65"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_3448.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_3448.png",
+    "split": "val",
+    "sha256": "22d78aaa413d2e6f45ff5867e2446a60f564e0f6286c580c61b64557093168a5"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2983.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2983.png",
+    "split": "val",
+    "sha256": "46d116b572569e78e9f86e74a4e72a01ec1fca72382fd6255a6fed697462ee65"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_2006.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_2006.png",
+    "split": "train",
+    "sha256": "d076e23a8ac523872232ab9e0af1b75dc06ad7c2a4aa7d517d447baed1fd0ec1"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_120.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_120.png",
+    "split": "train",
+    "sha256": "06185c7a0a2f0f907485f975d816408885f09281afc530e5850fd84b67e783eb"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_1828.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_1828.png",
+    "split": "train",
+    "sha256": "7c38d21468f44acf6b834abe71c9de0011f1755dee5eb839cdf866166b45c3d4"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_4490.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_4490.png",
+    "split": "val",
+    "sha256": "5b90d44467bc9080d868cec0023dc120b0a3ddbeb166db2d313274c333879716"
+  },
+  {
+    "image": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Images/image_948.jpg",
+    "mask": "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/Masks/mask_948.png",
+    "split": "val",
+    "sha256": "c3f0f7f20abb27708b43076eae19387d87aa298aa057b4c87ef79145fc7d0178"
+  }
+]

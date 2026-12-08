@@ -94,6 +94,7 @@ def _reproducible_cpu(controls: LocalReproducibility | None):
             "mosaic": controls.mosaic,
             "amp": False,
             "cache": False,
+            "plots": False,
         }
     finally:
         torch.set_num_threads(original_threads)

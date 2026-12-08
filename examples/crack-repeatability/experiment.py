@@ -55,7 +55,7 @@ def train(work: Path, name: str) -> None:
             {
                 "model": str(weights),
                 "imgsz": _CHOICES[name],
-                "epochs": 6,
+                "epochs": 3,
                 "batch": 8,
                 "optimizer": "SGD",
                 "patience": 20,
@@ -170,14 +170,23 @@ def repeatability(work: Path) -> None:
     )
 
 
-def _measure(work: Path, name: str, size: int, holdout: Path, policy) -> dict:
+def _measure(
+    work: Path,
+    name: str,
+    size: int,
+    holdout: Path,
+    policy: OperatingPointPolicy,
+    *,
+    training_inputs: Path | None = None,
+) -> dict:
     import cv2
     import torch
 
     torch.set_num_threads(2)
     cv2.setNumThreads(1)
     weights = work / name / "best.pt"
-    training_inputs = work / ("train/images/train" if holdout.name == "dev" else "train")
+    if training_inputs is None:
+        training_inputs = work / ("train/images/train" if holdout.name == "dev" else "train")
     report, p95 = measure_holdout(holdout, training_inputs, weights, policy, imgsz=size)
     output = work / f"{holdout.name}-{name}-{size}.json"
     output.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")

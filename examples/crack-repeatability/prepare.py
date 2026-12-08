@@ -15,7 +15,7 @@ import yaml
 from PIL import Image
 
 _NCCD_PREFIX = "NCCD-PF_Dataset/Dataset_for_semantic_segmentation/"
-_COUNTS = {"train": 110, "val": 36}
+_COUNTS = {"train": 24, "val": 12}
 _TILES_PER_CLASS = 20
 _PREVIEW_SIZE = 768
 _TILE_SIZE = 384

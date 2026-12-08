@@ -1,0 +1,76 @@
+{
+  "policy": {
+    "dataset_id": "uk-masonry-18458458-seed91-20x2",
+    "confidence": 0.2,
+    "match_iou": 0.5,
+    "max_miss_rate": 0.3,
+    "max_false_positives_per_image": 1.0,
+    "max_negative_alert_rate": 0.15,
+    "min_labeled_defects": 100,
+    "min_negative_images": 100
+  },
+  "selection_sha256": "97cc774c2c33e4a4ef1d7a9a0e9c6408dc02bcabbe3d9bbd31c6e5ccba2ee1e8",
+  "manifest_sha256": "d21b8a182e4bee052454060c01e867476efa1cc0c486f20841242f9173ce008e",
+  "selected_imgsz": 96,
+  "issue": "diagnostic only; independent photo sample is smaller than release minimum",
+  "rows": [
+    {
+      "run": "a",
+      "imgsz": 96,
+      "report": {
+        "schema_version": 1,
+        "dataset_id": "uk-masonry-18458458-seed91-20x2",
+        "model_sha256": "cbb96439a498f47a504da20fe726f4cdd79d15283733f09127357c11fcc36e78",
+        "confidence": 0.2,
+        "match_iou": 0.5,
+        "images": 40,
+        "labeled_defects": 20,
+        "missed_defects": 20,
+        "false_positives": 0,
+        "negative_images": 20,
+        "negative_images_with_detections": 0
+      },
+      "miss_rate": 1.0,
+      "false_positives_per_image": 0.0,
+      "negative_alert_rate": 0.0,
+      "cpu_warm_p95_ms": 12.031,
+      "diagnostic_point_budgets_met": true,
+      "passes_release_operating_point": false,
+      "passed": [],
+      "failed": [],
+      "missing": [
+        "Operating-point report needs at least 100 labeled defects.",
+        "Operating-point report needs at least 100 negative images."
+      ]
+    },
+    {
+      "run": "a",
+      "imgsz": 192,
+      "report": {
+        "schema_version": 1,
+        "dataset_id": "uk-masonry-18458458-seed91-20x2",
+        "model_sha256": "cbb96439a498f47a504da20fe726f4cdd79d15283733f09127357c11fcc36e78",
+        "confidence": 0.2,
+        "match_iou": 0.5,
+        "images": 40,
+        "labeled_defects": 20,
+        "missed_defects": 20,
+        "false_positives": 0,
+        "negative_images": 20,
+        "negative_images_with_detections": 0
+      },
+      "miss_rate": 1.0,
+      "false_positives_per_image": 0.0,
+      "negative_alert_rate": 0.0,
+      "cpu_warm_p95_ms": 12.611,
+      "diagnostic_point_budgets_met": true,
+      "passes_release_operating_point": false,
+      "passed": [],
+      "failed": [],
+      "missing": [
+        "Operating-point report needs at least 100 labeled defects.",
+        "Operating-point report needs at least 100 negative images."
+      ]
+    }
+  ]
+}
