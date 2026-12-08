@@ -1,0 +1,86 @@
+{
+  "training_images": 16,
+  "train_positive": 8,
+  "validation_images": 8,
+  "same_recorded_inputs": true,
+  "equal_checkpoint_tensors": true,
+  "equal_checkpoint_archive": false,
+  "equal_epoch_metrics_excluding_time": true,
+  "checkpoint_tensor_sha256": [
+    "f8cb31981806cb5f2cc2a331b0530c38144166ad07c68ae65eb83f1b0232f759",
+    "f8cb31981806cb5f2cc2a331b0530c38144166ad07c68ae65eb83f1b0232f759"
+  ],
+  "checkpoint_archive_sha256": [
+    "cbb96439a498f47a504da20fe726f4cdd79d15283733f09127357c11fcc36e78",
+    "5daf1290201e5a04bc62d4a689c883a28b17ad3397c17ce43fa5e766c7f0b367"
+  ],
+  "recorded_inputs": {
+    "device": "cpu",
+    "python": "3.12.16",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "packages": {
+      "ultralytics": "8.3.228",
+      "torch": "2.8.0+cpu",
+      "torchvision": "0.23.0+cpu",
+      "numpy": "2.5.4",
+      "opencv-python": "5.1.0.95"
+    },
+    "initial_checkpoint_sha256": "1ff8c5933483f0e791ffff4ce3df32f396088c1f92afe3e132218d86da4e7258",
+    "dataset_yaml_sha256": "299e8e9959940fd5194bafd118c182a0b73f92e8894dfacbc6c0ead51c9be755",
+    "training_config": {
+      "epochs": 1,
+      "imgsz": 96,
+      "batch": 4,
+      "optimizer": "SGD",
+      "patience": 20,
+      "mode": "local_train",
+      "local_reproducibility": {
+        "seed": 42,
+        "deterministic": true,
+        "workers": 0,
+        "cpu_threads": 1,
+        "mosaic": 0.0
+      },
+      "azure_compute_cluster": null,
+      "azure_environment": null
+    }
+  },
+  "epoch_metrics": [
+    [
+      {
+        "epoch": "1",
+        "train/box_loss": "4.6165",
+        "train/cls_loss": "2.87227",
+        "train/dfl_loss": "3.13952",
+        "metrics/precision(B)": "0",
+        "metrics/recall(B)": "0",
+        "metrics/mAP50(B)": "0",
+        "metrics/mAP50-95(B)": "0",
+        "val/box_loss": "4.8598",
+        "val/cls_loss": "3.71008",
+        "val/dfl_loss": "4.1081",
+        "lr/pg0": "0.0973",
+        "lr/pg1": "0.0003",
+        "lr/pg2": "0.0003"
+      }
+    ],
+    [
+      {
+        "epoch": "1",
+        "train/box_loss": "4.6165",
+        "train/cls_loss": "2.87227",
+        "train/dfl_loss": "3.13952",
+        "metrics/precision(B)": "0",
+        "metrics/recall(B)": "0",
+        "metrics/mAP50(B)": "0",
+        "metrics/mAP50-95(B)": "0",
+        "val/box_loss": "4.8598",
+        "val/cls_loss": "3.71008",
+        "val/dfl_loss": "4.1081",
+        "lr/pg0": "0.0973",
+        "lr/pg1": "0.0003",
+        "lr/pg2": "0.0003"
+      }
+    ]
+  ]
+}

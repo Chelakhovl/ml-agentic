@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import json
 import math
+import platform
 import shutil
 import time
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from hashlib import file_digest
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agentic_mlops.contracts.training import (
+    LocalReproducibility,
     TrainingArtifact,
     TrainingInput,
     TrainingJobStatus,
@@ -72,6 +76,47 @@ def _import_yolo():
         ) from exc
 
 
+@contextmanager
+def _reproducible_cpu(controls: LocalReproducibility | None):
+    if controls is None:
+        yield {}
+        return
+    import torch
+
+    original_threads = torch.get_num_threads()
+    try:
+        torch.set_num_threads(controls.cpu_threads)
+        yield {
+            "device": "cpu",
+            "workers": controls.workers,
+            "seed": controls.seed,
+            "deterministic": controls.deterministic,
+            "mosaic": controls.mosaic,
+            "amp": False,
+            "cache": False,
+            "plots": False,
+        }
+    finally:
+        torch.set_num_threads(original_threads)
+
+
+def _optional_digest(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    with path.open("rb") as handle:
+        return file_digest(handle, "sha256").hexdigest()
+
+
+def _runtime_packages() -> dict[str, str | None]:
+    packages: dict[str, str | None] = {}
+    for package in ("ultralytics", "torch", "torchvision", "numpy", "opencv-python"):
+        try:
+            packages[package] = version(package)
+        except PackageNotFoundError:
+            packages[package] = None
+    return packages
+
+
 def _write_epoch_progress(trainer: Any, path: Path, epochs: int) -> None:
     """Publish completed epochs atomically so concurrent readers see whole snapshots."""
     try:
@@ -113,8 +158,20 @@ class LocalYOLOTrainingRunner:
 
         YOLO = _import_yolo()
 
+        input_evidence = None
         with _suppress_ultralytics_mlflow():
             try:
+                if cfg.local_reproducibility is not None:
+                    input_evidence = {
+                        "schema_version": 1,
+                        "device": "cpu",
+                        "python": platform.python_version(),
+                        "platform": platform.platform(),
+                        "packages": _runtime_packages(),
+                        "training_config": cfg.model_dump(mode="json"),
+                        "initial_checkpoint_sha256": _optional_digest(Path(cfg.model)),
+                        "dataset_yaml_sha256": _optional_digest(Path(inp.data_yaml_path)),
+                    }
                 model = YOLO(cfg.model)
                 add_callback = getattr(model, "add_callback", None)
                 if callable(add_callback):
@@ -125,16 +182,18 @@ class LocalYOLOTrainingRunner:
                         )
 
                     add_callback("on_fit_epoch_end", report_epoch)
-                model.train(
-                    data=inp.data_yaml_path,
-                    epochs=cfg.epochs,
-                    imgsz=cfg.imgsz,
-                    batch=cfg.batch,
-                    optimizer=cfg.optimizer,
-                    patience=cfg.patience,
-                    project=str(artifacts_dir / (cfg.project or "train")),
-                    name=cfg.name or "run",
-                )
+                with _reproducible_cpu(cfg.local_reproducibility) as reproducibility_kwargs:
+                    model.train(
+                        data=inp.data_yaml_path,
+                        epochs=cfg.epochs,
+                        imgsz=cfg.imgsz,
+                        batch=cfg.batch,
+                        optimizer=cfg.optimizer,
+                        patience=cfg.patience,
+                        project=str(artifacts_dir / (cfg.project or "train")),
+                        name=cfg.name or "run",
+                        **reproducibility_kwargs,
+                    )
                 save_dir = Path(model.trainer.save_dir)
             except Exception as exc:
                 logger.error("YOLO training failed", extra={"error": str(exc)})
@@ -170,6 +229,19 @@ class LocalYOLOTrainingRunner:
                 TrainingArtifact(name="results.csv", path=str(dst), artifact_type="log")
             )
             logger.info("Collected results.csv", extra={"dst": str(dst)})
+
+        if input_evidence is not None:
+            manifest_path = artifacts_dir / "reproducibility.json"
+            input_evidence["output_weights_sha256"] = {
+                p.name: _optional_digest(p)
+                for p in (artifacts_dir / "best.pt", artifacts_dir / "last.pt")
+            }
+            manifest_path.write_text(json.dumps(input_evidence, indent=2), encoding="utf-8")
+            training_artifacts.append(
+                TrainingArtifact(
+                    name="reproducibility.json", path=str(manifest_path), artifact_type="report"
+                )
+            )
 
         output = TrainingOutput(
             success=True,

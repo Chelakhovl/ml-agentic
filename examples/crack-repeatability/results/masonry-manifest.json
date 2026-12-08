@@ -1,0 +1,362 @@
+[
+  {
+    "mask": "masonry_crack_008_mask.png",
+    "image": "masonry_crack_008.jpg",
+    "x": 0,
+    "y": 0,
+    "positive": true,
+    "pixels": 3957,
+    "sha256": "4b38a9299b3cef74893635631146cec822a0d6af330c15e22e8b3a2d7c0b9837"
+  },
+  {
+    "mask": "masonry_crack_054_mask.png",
+    "image": "masonry_crack_054.jpg",
+    "x": 384,
+    "y": 384,
+    "positive": true,
+    "pixels": 843,
+    "sha256": "57757584fc0f697ab0f51bd8eda27c44d7ac45d8e8867e44fe91fc83f4c483ea"
+  },
+  {
+    "mask": "masonry_crack_095_mask.png",
+    "image": "masonry_crack_095.jpg",
+    "x": 0,
+    "y": 192,
+    "positive": true,
+    "pixels": 588,
+    "sha256": "0121105e49c0b30ed5e1a759a7eb1b2d33be433659b166d9392d3b6bc75e9a6f"
+  },
+  {
+    "mask": "masonry_crack_002_mask.png",
+    "image": "masonry_crack_002.jpg",
+    "x": 384,
+    "y": 384,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "db2637e8c9e05a6abd4716525acf6a166c5c6f21dc0409abad63d75490bf90e2"
+  },
+  {
+    "mask": "masonry_crack_100_mask.png",
+    "image": "masonry_crack_100.jpg",
+    "x": 384,
+    "y": 192,
+    "positive": true,
+    "pixels": 486,
+    "sha256": "eeff6a34754377e56904c022ef0f3a1665546d2abf2051b2c8947914d0d9bce0"
+  },
+  {
+    "mask": "masonry_crack_031_mask.png",
+    "image": "masonry_crack_031.jpg",
+    "x": 0,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "097130609f4f7bf78fdb7a78381b2a7532d7fb0993c42083993cc1da295327be"
+  },
+  {
+    "mask": "masonry_crack_036_mask.png",
+    "image": "masonry_crack_036.jpg",
+    "x": 384,
+    "y": 384,
+    "positive": true,
+    "pixels": 3036,
+    "sha256": "8fcbff86c06a05436185c7c3a05f5c48eb520b7c7bc75717148f58edf450d7bc"
+  },
+  {
+    "mask": "masonry_crack_096_mask.png",
+    "image": "masonry_crack_096.jpg",
+    "x": 192,
+    "y": 384,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "16beed82ce7392ecd201eca1986398f488b65900d953435ce4b4b7138c136fa7"
+  },
+  {
+    "mask": "masonry_crack_042_mask.png",
+    "image": "masonry_crack_042.jpg",
+    "x": 384,
+    "y": 0,
+    "positive": true,
+    "pixels": 1748,
+    "sha256": "e0ee611e7f984ae9c0939a517335ec1563f6a065be77fdd203b25e69c8d15a31"
+  },
+  {
+    "mask": "masonry_crack_016_mask.png",
+    "image": "masonry_crack_016.jpg",
+    "x": 384,
+    "y": 384,
+    "positive": true,
+    "pixels": 235,
+    "sha256": "c6c030faaa1e354b32108f675602318ca00750400c036726e8a5792edbd3b86d"
+  },
+  {
+    "mask": "masonry_crack_091_mask.png",
+    "image": "masonry_crack_091.jpg",
+    "x": 384,
+    "y": 192,
+    "positive": true,
+    "pixels": 1368,
+    "sha256": "780ca545206970c96fba0c47dbff46b097d67f5e65ce5190c1480d251fb54f35"
+  },
+  {
+    "mask": "masonry_crack_009_mask.png",
+    "image": "masonry_crack_009.jpg",
+    "x": 0,
+    "y": 384,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "f54940a6c9d3141ff2e04842b032e2050d73933a7fb3bc2089b077e75f2a4b21"
+  },
+  {
+    "mask": "masonry_crack_073_mask.png",
+    "image": "masonry_crack_073.jpg",
+    "x": 192,
+    "y": 0,
+    "positive": true,
+    "pixels": 1102,
+    "sha256": "864b60d54f27cc41752f36dfc65ddde4ecdd0d0554c918795a83c44b076bbe1a"
+  },
+  {
+    "mask": "masonry_crack_015_mask.png",
+    "image": "masonry_crack_015.jpg",
+    "x": 384,
+    "y": 384,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "d66e935c707d13e157667123068a2096a3b213434552ef0e431c710e32e9eed2"
+  },
+  {
+    "mask": "masonry_crack_001_mask.png",
+    "image": "masonry_crack_001.jpg",
+    "x": 384,
+    "y": 0,
+    "positive": true,
+    "pixels": 404,
+    "sha256": "7cc672f9e1c6d0f00f352b30d12d14d038910a019a1a583ce7fe48365074730b"
+  },
+  {
+    "mask": "masonry_crack_030_mask.png",
+    "image": "masonry_crack_030.jpg",
+    "x": 0,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "f7df64ed066620d7b0c417b34cb624fa430bf8f240befc7c83523997bb34974f"
+  },
+  {
+    "mask": "masonry_crack_097_mask.png",
+    "image": "masonry_crack_097.jpg",
+    "x": 192,
+    "y": 0,
+    "positive": true,
+    "pixels": 578,
+    "sha256": "10c61d6047a36f85b0239768ecfa2be1678882a8be35b409b618a9030ed81f26"
+  },
+  {
+    "mask": "masonry_crack_061_mask.png",
+    "image": "masonry_crack_061.jpg",
+    "x": 0,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "92df179235a94b79d1ed970d385326156494091a1c0131b2385aa2bd8dabda6a"
+  },
+  {
+    "mask": "masonry_crack_018_mask.png",
+    "image": "masonry_crack_018.jpg",
+    "x": 0,
+    "y": 192,
+    "positive": true,
+    "pixels": 547,
+    "sha256": "f5ab507a9eeaa555a17e85391df6beb89e1686bb26f563e5eaadc438f62ceb75"
+  },
+  {
+    "mask": "masonry_crack_046_mask.png",
+    "image": "masonry_crack_046.jpg",
+    "x": 192,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "a15ed76d5b091d6b16bf59d38fecb22541100b25efda8cf6f5db0978b1df4969"
+  },
+  {
+    "mask": "masonry_crack_077_mask.png",
+    "image": "masonry_crack_077.jpg",
+    "x": 0,
+    "y": 0,
+    "positive": true,
+    "pixels": 598,
+    "sha256": "1e397445b77accea376b1fe82ab62991644cda2a9fa1daf44bea132e6760e584"
+  },
+  {
+    "mask": "masonry_crack_007_mask.png",
+    "image": "masonry_crack_007.jpg",
+    "x": 192,
+    "y": 192,
+    "positive": true,
+    "pixels": 1842,
+    "sha256": "15bc9fbd2c0f21215229cd6fffacac877da08f4ff0d2f28b875b51a53f74ba95"
+  },
+  {
+    "mask": "masonry_crack_043_mask.png",
+    "image": "masonry_crack_043.jpg",
+    "x": 0,
+    "y": 192,
+    "positive": true,
+    "pixels": 656,
+    "sha256": "8a1ddbf0a632c25f0ddea1925dfeabf117da2131edddabf080f516bd5f154019"
+  },
+  {
+    "mask": "masonry_crack_062_mask.png",
+    "image": "masonry_crack_062.jpg",
+    "x": 0,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "183156750b6d45c3155035da1c58fbf58cdcd975ed98955a2e0fd1b83f0fa730"
+  },
+  {
+    "mask": "masonry_crack_089_mask.png",
+    "image": "masonry_crack_089.jpg",
+    "x": 0,
+    "y": 192,
+    "positive": true,
+    "pixels": 964,
+    "sha256": "b4063023b5e29f652227d4650e0d12b502f859364a6e1c7a8473a49837756e0e"
+  },
+  {
+    "mask": "masonry_crack_065_mask.png",
+    "image": "masonry_crack_065.jpg",
+    "x": 0,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "535da18a5067789ac604ce61dc3aab8b57545f5cf26107af18ee1584b0d74938"
+  },
+  {
+    "mask": "masonry_crack_074_mask.png",
+    "image": "masonry_crack_074.jpg",
+    "x": 192,
+    "y": 384,
+    "positive": true,
+    "pixels": 468,
+    "sha256": "0b29ec12e1958824135118649ec3d8bbe414d0c4188719bf65634489c102a4bf"
+  },
+  {
+    "mask": "masonry_crack_024_mask.png",
+    "image": "masonry_crack_024.jpg",
+    "x": 0,
+    "y": 0,
+    "positive": true,
+    "pixels": 217,
+    "sha256": "897fedb52687ddaee5ec6915a50cd674fe644d7b27de97792cefade67d22d5c1"
+  },
+  {
+    "mask": "masonry_crack_006_mask.png",
+    "image": "masonry_crack_006.jpg",
+    "x": 192,
+    "y": 384,
+    "positive": true,
+    "pixels": 1007,
+    "sha256": "402543e8b65dc2c8bae3cbc8b17a2c585378e0374c7b5a46e48a0d7a827b619d"
+  },
+  {
+    "mask": "masonry_crack_014_mask.png",
+    "image": "masonry_crack_014.jpg",
+    "x": 384,
+    "y": 384,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "67f0fd4ab3d441c240c98cb1f92b6e36f137307145fcc2d849b4a92122aed539"
+  },
+  {
+    "mask": "masonry_crack_020_mask.png",
+    "image": "masonry_crack_020.jpg",
+    "x": 192,
+    "y": 192,
+    "positive": true,
+    "pixels": 1772,
+    "sha256": "1338af1344ffec417f9cde385a07effdefaf0e42d6efbc888fed37d941610426"
+  },
+  {
+    "mask": "masonry_crack_066_mask.png",
+    "image": "masonry_crack_066.jpg",
+    "x": 384,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "901d86790dd4db42770c3605f20fc99f2df4e6beb9412b17563161ae40e7294f"
+  },
+  {
+    "mask": "masonry_crack_068_mask.png",
+    "image": "masonry_crack_068.jpg",
+    "x": 384,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "58a4addd649bad9b89a9b44ac91a1d26626ee736936ad16555e15194c9e117e9"
+  },
+  {
+    "mask": "masonry_crack_094_mask.png",
+    "image": "masonry_crack_094.jpg",
+    "x": 0,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "e170411b19f811568918abe18caf8284c4ffede4ed4310b508154c8264fb6674"
+  },
+  {
+    "mask": "masonry_crack_047_mask.png",
+    "image": "masonry_crack_047.jpg",
+    "x": 192,
+    "y": 384,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "43d91003a8f97945d577887df2c892869294be512f99205987fba217bdd1ebd2"
+  },
+  {
+    "mask": "masonry_crack_022_mask.png",
+    "image": "masonry_crack_022.jpg",
+    "x": 384,
+    "y": 384,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "1b84418d6598faced3e2213149542f9609b8190497c71fea96d6641dc1f034ac"
+  },
+  {
+    "mask": "masonry_crack_029_mask.png",
+    "image": "masonry_crack_029.jpg",
+    "x": 0,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "aed72b91b8647059ff457e868203f1925d25436da62ccfc1e7ee71ab5fa24716"
+  },
+  {
+    "mask": "masonry_crack_099_mask.png",
+    "image": "masonry_crack_099.jpg",
+    "x": 0,
+    "y": 192,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "f0463ea215fb0b1bd09c59ca8778f40b28fa71569e52cd21974622d2421ffa8d"
+  },
+  {
+    "mask": "masonry_crack_010_mask.png",
+    "image": "masonry_crack_010.jpg",
+    "x": 0,
+    "y": 384,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "7e24a5c8e0d11fd1d76e49dfd0febe46b56bab27417a4ba62603f5a48f2a9d96"
+  },
+  {
+    "mask": "masonry_crack_067_mask.png",
+    "image": "masonry_crack_067.jpg",
+    "x": 384,
+    "y": 0,
+    "positive": false,
+    "pixels": 0,
+    "sha256": "289e932b97d0751cda11c13c87d566527ed3b6e22b1ab08bcb065462286c1e38"
+  }
+]

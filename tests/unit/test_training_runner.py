@@ -426,3 +426,54 @@ def test_cli_runner_unknown_exits_nonzero(tmp_path, cli_dataset):
         ],
     )
     assert r.exit_code != 0
+
+
+def test_reproducible_cpu_passes_controls_and_records_hashes(tmp_path, mock_yolo_cls, monkeypatch):
+    import sys
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    from agentic_mlops.contracts.training import LocalReproducibility
+
+    mock_yolo, model = mock_yolo_cls
+    set_threads = MagicMock()
+    monkeypatch.setitem(
+        sys.modules,
+        "torch",
+        SimpleNamespace(get_num_threads=lambda: 9, set_num_threads=set_threads),
+    )
+    inp = _make_input(tmp_path)
+    initial = tmp_path / "initial.pt"
+    initial.write_bytes(b"verified starting weights")
+    inp.training_config.model = str(initial)
+    inp.training_config.local_reproducibility = LocalReproducibility(seed=12, cpu_threads=3)
+    output = tmp_path / "artifacts"
+    with patch("agentic_mlops.tools.training_runner._import_yolo", return_value=mock_yolo):
+        result = LocalYOLOTrainingRunner().run(inp, output)
+
+    assert result.success
+    kwargs = model.train.call_args.kwargs
+    assert kwargs["device"] == "cpu"
+    assert kwargs["seed"] == 12
+    assert kwargs["workers"] == 0
+    assert kwargs["deterministic"] is True
+    assert kwargs["amp"] is False
+    assert kwargs["cache"] is False
+    assert [call.args for call in set_threads.call_args_list] == [(3,), (9,)]
+    report = json.loads((output / "reproducibility.json").read_text())
+    assert report["initial_checkpoint_sha256"] == sha256(initial.read_bytes()).hexdigest()
+    assert (
+        report["dataset_yaml_sha256"] == sha256(Path(inp.data_yaml_path).read_bytes()).hexdigest()
+    )
+    assert report["output_weights_sha256"]["best.pt"] == sha256(b"fake_best_weights").hexdigest()
+    assert report["training_config"]["local_reproducibility"]["seed"] == 12
+    assert ["reproducibility.json"] == [
+        a.name for a in result.training_artifacts if a.artifact_type == "report"
+    ]
+
+
+def test_reproducibility_config_rejects_typos_and_invalid_thread_count():
+    with pytest.raises(ValueError, match="cpu_threads"):
+        TrainingConfig(local_reproducibility={"cpu_threads": 0})
+    with pytest.raises(ValueError, match="deterministc"):
+        TrainingConfig(local_reproducibility={"deterministc": False})

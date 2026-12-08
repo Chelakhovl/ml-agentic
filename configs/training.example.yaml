@@ -16,3 +16,12 @@ mode: local_dry_run
 # Azure ML (required for azure_train mode)
 azure_compute_cluster: gpu-cluster
 azure_environment: yolo-training-env:1
+
+# Optional local-yolo CPU repeatability preset. Keep this section absent to
+# preserve the backend defaults. See examples/crack-repeatability/.
+# local_reproducibility:
+#   seed: 42
+#   deterministic: true
+#   workers: 0
+#   cpu_threads: 2
+#   mosaic: 0.0
