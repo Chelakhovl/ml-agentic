@@ -2,9 +2,17 @@
 {% block title %}Dashboard — MLOps{% endblock %}
 
 {% block content %}
-<div class="page-header">
+<div class="page-header page-heading-row">
+  <div>
   <h1>Dashboard</h1>
-  <p>Overview of all pipeline runs &nbsp;<span id="dashLastUpdated" class="muted" style="font-size:11px"></span></p>
+  <p>Overview of all pipeline runs &nbsp;<span id="dashLastUpdated" class="muted"></span></p>
+  <p id="dashRefresh" hidden><a href="/">Refresh dashboard</a> to see new workflows.</p>
+  </div>
+  {% if request.app.state.training_queue and request.state.training_role | default("operator") == "operator" %}
+  <a class="btn btn-primary" href="/training">Open local training</a>
+  {% elif request.state.training_role is undefined %}
+  <a class="btn btn-primary" href="/workflows/new">Create run</a>
+  {% endif %}
 </div>
 
 <div class="stat-row">
@@ -18,7 +26,7 @@
   </div>
   <div class="stat-card orange">
     <div class="stat-label">Running / Pending</div>
-    <div class="stat-value" data-stat="running">{{ stats.running + stats.pending }}</div>
+    <div class="stat-value" data-stat="active">{{ stats.running + stats.pending }}</div>
   </div>
   <div class="stat-card red">
     <div class="stat-label">Failed / Blocked</div>
@@ -27,21 +35,22 @@
 </div>
 
 <div class="card">
-  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:8px">
-    <div class="card-title" style="margin-bottom:0">Recent Workflows</div>
+  <div>
+    <h2 class="card-title">Recent Workflows</h2>
     {% if workflows %}
-    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap">
+    <div id="dashboardControls" hidden>
+    <div class="toolbar">
       <input
         type="text"
         id="filterText"
+        aria-label="Filter by workflow ID"
         placeholder="Filter by ID…"
-        style="width:170px; padding:7px 11px; border:1px solid var(--border); border-radius:8px; font-size:13px; outline:none"
         oninput="applyFilter()"
       >
       <select
         id="filterStatus"
+        aria-label="Filter by status"
         onchange="applyFilter()"
-        style="padding:7px 11px; border:1px solid var(--border); border-radius:8px; font-size:13px; background:var(--surface); color:var(--text); outline:none"
       >
         <option value="">All statuses</option>
         <option value="running">Running</option>
@@ -49,30 +58,32 @@
         <option value="completed">Completed</option>
         <option value="failed">Failed</option>
         <option value="blocked">Blocked</option>
+        <option value="cancelled">Cancelled</option>
       </select>
       <input
         type="text"
         id="filterTag"
+        aria-label="Filter by tag"
         list="tag-suggestions"
         placeholder="tag key=value…"
-        style="width:160px; padding:7px 11px; border:1px solid var(--border); border-radius:8px; font-size:13px; outline:none"
         oninput="applyFilter()"
         title="Filter by tag, e.g. env=prod or just env"
       >
       <datalist id="tag-suggestions"></datalist>
-      <button id="compareBtn" class="btn btn-secondary btn-sm" onclick="doCompare()" disabled
-              style="display:none; gap:5px">⇄ Compare selected</button>
-      <span id="filterCount" class="muted" style="font-size:12px; white-space:nowrap"></span>
+      <button id="compareBtn" class="btn btn-secondary btn-sm" onclick="doCompare()" disabled>Compare selected</button>
+      <span id="filterCount" class="muted" role="status" style="font-size:12px; white-space:nowrap"></span>
     </div>
+    </div>
+    <noscript><p class="muted"><a href="/workflows/compare">Compare two workflows</a>.</p></noscript>
     {% endif %}
   </div>
 
   {% if workflows %}
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Recent workflows">
     <table id="wfTable">
       <thead>
         <tr>
-          <th style="width:36px; padding:10px 8px"><span title="Select for comparison" style="color:var(--muted); font-size:11px">Cmp</span></th>
+          <th style="width:48px"><span class="sr-only">Select for comparison</span></th>
           <th>Workflow ID</th>
           <th>Status</th>
           <th>Steps</th>
@@ -87,14 +98,14 @@
           data-wf-id="{{ wf.workflow_id | lower }}"
           data-status="{{ wf.get('status', '') }}"
           data-wf-real-id="{{ wf.workflow_id }}"
-          data-tags="{{ wf.get('tags', {}) | tojson | lower }}"
+          data-tags="{{ wf.get('tags', {}) | tojson | forceescape }}"
         >
           <td style="padding:11px 8px; text-align:center">
-            <input type="checkbox" class="cmp-check" data-id="{{ wf.workflow_id }}"
+            <input type="checkbox" class="cmp-check" hidden aria-label="Select {{ wf.workflow_id }} for comparison" data-id="{{ wf.workflow_id }}"
                    style="width:auto; cursor:pointer" onchange="updateCompareBtn()">
           </td>
           <td>
-            <a href="/workflows/{{ wf.workflow_id }}" class="table-link mono">{{ wf.workflow_id }}</a>
+            <a href="/workflows/{{ wf.workflow_id | urlencode }}" class="table-link mono">{{ wf.workflow_id }}</a>
           </td>
           <td>
             <span
@@ -105,7 +116,7 @@
           <td class="muted mono" style="font-size:11.5px">
             {% set steps = wf.get('steps', []) %}
             {% set done = wf.get('completed_steps', []) | length %}
-            <span id="steps-{{ wf.workflow_id }}">{{ done }}/{{ steps | length }}</span>
+            <span id="steps-{{ wf.workflow_id }}" data-total="{{ steps | length }}">{{ done }}/{{ steps | length }}</span>
           </td>
           <td class="muted mono" style="font-size:11.5px">{{ wf.get('current_state', '—') }}</td>
           <td>
@@ -113,7 +124,7 @@
             {% if wf_tags %}
             <div style="display:flex; flex-wrap:wrap; gap:4px">
               {% for k, v in wf_tags.items() %}
-              <span style="background:#e8f0fb; color:#004088; border-radius:12px; padding:2px 7px; font-size:11px; white-space:nowrap">{{ k }}={{ v }}</span>
+              <span style="background:var(--bg); color:var(--text); border-radius:12px; padding:2px 7px; font-size:.8rem; overflow-wrap:anywhere">{{ k }}={{ v }}</span>
               {% endfor %}
             </div>
             {% else %}
@@ -128,10 +139,10 @@
   </div>
   <p id="filterEmpty" class="muted" style="padding:16px; display:none; text-align:center">No workflows match the current filter.</p>
 
-  <div id="paginationBar" style="display:flex; align-items:center; justify-content:space-between; padding:10px 2px; flex-wrap:wrap; gap:8px">
+  <div id="paginationBar" hidden><div class="pagination">
     <span id="pageInfo" class="muted" style="font-size:12px"></span>
-    <div style="display:flex; align-items:center; gap:8px">
-      <select id="pageSizeSelect" onchange="_changePageSize()" style="padding:5px 9px; border:1px solid var(--border); border-radius:8px; font-size:12px; background:var(--surface); color:var(--text)">
+    <div id="paginationActions" class="pagination-actions">
+      <select aria-label="Workflows per page" id="pageSizeSelect" onchange="_changePageSize()">
         <option value="20" selected>20 / page</option>
         <option value="50">50 / page</option>
         <option value="100">100 / page</option>
@@ -140,11 +151,16 @@
       <button id="prevBtn" class="btn btn-secondary btn-sm" onclick="_changePage(-1)" disabled>← Prev</button>
       <button id="nextBtn" class="btn btn-secondary btn-sm" onclick="_changePage(1)">Next →</button>
     </div>
+    </div>
   </div>
   {% else %}
   <div class="empty-state">
-    <div class="empty-icon">◈</div>
-    <p>No workflow runs yet.<br><a href="/workflows/new">Start your first run →</a></p>
+    <p>No workflow runs yet.</p>
+    {% if request.app.state.training_queue and request.state.training_role | default("operator") == "operator" %}
+    <a href="/training">Choose a training profile</a>
+    {% elif request.state.training_role is undefined %}
+    <a href="/workflows/new">Start your first run</a>
+    {% endif %}
   </div>
   {% endif %}
 </div>
@@ -185,6 +201,8 @@ function _renderPage(page) {
   if (prevBtn) prevBtn.disabled = page <= 1;
   if (nextBtn) nextBtn.disabled = page >= totalPages;
   if (barEl) barEl.style.display = total === 0 ? 'none' : '';
+  const actions = document.getElementById('paginationActions');
+  if (actions) actions.hidden = total <= 20;
 }
 
 function _changePage(delta) {
@@ -212,20 +230,14 @@ function applyFilter() {
     const id       = row.getAttribute('data-wf-id') || '';
     const rowSt    = row.getAttribute('data-status') || '';
     const tagsJson = row.getAttribute('data-tags') || '{}';
-    let tagsStr = '';
-    try { tagsStr = JSON.stringify(JSON.parse(tagsJson)); } catch(e) { tagsStr = tagsJson; }
-
-    const textOk   = !text   || id.includes(text);
+    let tags = {};
+    try { tags = JSON.parse(tagsJson); } catch (_) {}
+    const textOk = !text || id.includes(text);
     const statusOk = !status || rowSt === status;
-    let tagOk = true;
-    if (tag) {
-      if (tag.includes('=')) {
-        const [k, v] = tag.split('=', 2);
-        tagOk = tagsStr.includes('"' + k.trim() + '"') && tagsStr.includes('"' + v.trim() + '"');
-      } else {
-        tagOk = tagsStr.includes('"' + tag + '"');
-      }
-    }
+    const tagOk = !tag || Object.entries(tags).some(([key, value]) => {
+      const normalized = key.toLowerCase();
+      return normalized === tag || normalized + '=' + String(value).toLowerCase() === tag;
+    });
     if (textOk && statusOk && tagOk) _filteredRows.push(row);
   });
 
@@ -250,8 +262,8 @@ function updateCompareBtn() {
   btn.style.display = '';
   btn.disabled = checked.length !== 2;
   btn.textContent = checked.length === 2
-    ? '⇄ Compare selected'
-    : '⇄ Compare (' + checked.length + '/2)';
+    ? 'Compare selected'
+    : 'Compare (' + checked.length + '/2)';
 }
 
 function doCompare() {
@@ -289,6 +301,7 @@ function doCompare() {
     skipped:          'badge-skipped',
   };
 
+  if (!window.EventSource) return;
   document.querySelectorAll('#wfTable tbody tr').forEach(row => {
     if (row.getAttribute('data-status') !== 'running') return;
     const wfId = row.getAttribute('data-wf-real-id');
@@ -310,7 +323,7 @@ function doCompare() {
       // Update steps counter
       const stepsEl = document.getElementById('steps-' + wfId);
       if (stepsEl && data.completed_steps) {
-        const total = (data.completed_steps.length + Object.keys(data.step_status || {}).filter(k => !data.completed_steps.includes(k)).length);
+        const total = stepsEl.dataset.total;
         stepsEl.textContent = data.completed_steps.length + '/' + total;
       }
       // Update row data-status for filter
@@ -318,21 +331,26 @@ function doCompare() {
 
       if (data.status !== 'running') {
         es.close();
-        // Full reload after brief delay so user sees final status flash
-        setTimeout(() => window.location.reload(), 1500);
+        document.getElementById('dashRefresh').hidden = false;
       }
     };
 
-    es.onerror = function() { es.close(); };
+    es.onerror = function() { es.close(); document.getElementById('dashRefresh').hidden = false; };
   });
 })();
 
-// Initialize pagination on first load
-applyFilter();
+// Keep the complete server-rendered table visible if JavaScript is unavailable.
+const controls = document.getElementById('dashboardControls');
+if (controls) {
+  controls.hidden = false;
+  document.getElementById('paginationBar').hidden = false;
+  document.querySelectorAll('.cmp-check').forEach(input => { input.hidden = false; });
+  applyFilter();
+}
 
 // ── Periodic stats refresh ────────────────────────────────────────────────────
 (function() {
-  var statKeys = ['total', 'running', 'pending', 'failed', 'completed'];
+  var statKeys = ['total', 'active', 'failed', 'completed'];
   var statEls = {};
   statKeys.forEach(function(k) { statEls[k] = document.querySelector('.stat-value[data-stat="' + k + '"]'); });
 
@@ -343,17 +361,17 @@ applyFilter();
       .then(function(r) { return r.json(); })
       .then(function(d) {
         statKeys.forEach(function(k) {
-          if (statEls[k]) statEls[k].textContent = d[k] || 0;
+          if (statEls[k]) statEls[k].textContent = k === 'active' ? (d.running || 0) + (d.pending || 0) : d[k] || 0;
         });
         if (lastUpdEl) {
           var now = new Date();
           lastUpdEl.textContent = 'Last updated ' + now.toLocaleTimeString();
         }
-        // If new workflows appeared that aren't in the table, reload the page
+        // Preserve filters and keyboard focus when new workflows appear.
         var tableIds = new Set([...document.querySelectorAll('#wfTable tbody tr[data-wf-real-id]')]
           .map(function(r) { return r.getAttribute('data-wf-real-id'); }));
         if (d.workflow_ids && d.workflow_ids.some(function(id) { return id && !tableIds.has(id); })) {
-          window.location.reload();
+          document.getElementById('dashRefresh').hidden = false;
         }
       })
       .catch(function() {});

@@ -4,8 +4,11 @@
 <div class="page-header"><h1>Local training</h1>
   <p>Train and evaluate YOLO with a server-configured profile. No model is deployed.</p>
 </div>
-{% if request.state.training_role | default("operator") == "operator" %}
+{% set can_start = request.state.training_role | default("operator") == "operator" %}
+<div{% if can_start %} class="two-col"{% endif %}>
+{% if can_start %}
 <div class="card">
+  <h2 class="card-title">Start a run</h2>
   <form method="post" action="/training">
     <input type="hidden" name="workflow_id" value="{{ workflow_id }}">
     <div class="form-group">
@@ -23,9 +26,20 @@
 <p class="muted">Signed in as {{ request.state.actor }} ({{ request.state.training_role }}).</p>
 {% endif %}
 <div class="card">
-  <div class="card-title">Recent jobs</div>
+  <h2 class="card-title">Recent jobs</h2>
+  {% if jobs %}<ul class="record-list">
+  {% endif %}
   {% for job in jobs %}
-  <p><a href="/training/{{ job.id }}">{{ job.dataset }} · {{ job.id }}</a> ({{ job.status }})</p>
-  {% else %}<p>No training jobs yet.</p>{% endfor %}
+  <li>
+    <span><a class="table-link" href="/training/{{ job.id }}">{{ job.dataset }}</a>
+      <small><code>{{ job.id }}</code></small>
+    </span>
+    <span class="badge {{ 'badge-pending' if job.status in ['queued', 'pending_approval'] else 'badge-running' if job.status == 'running' else 'badge-completed' if job.status in ['approved', 'completed'] else 'badge-failed' if job.status in ['failed', 'blocked', 'interrupted'] else 'badge-default' }}">
+      {{ job.status | replace('_', ' ') }}
+    </span>
+  </li>
+  {% else %}<p class="empty-state">No training jobs yet.</p>{% endfor %}
+  {% if jobs %}</ul>{% endif %}
+</div>
 </div>
 {% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .registry-page { min-width: 0; }
+  .registry-page h1, .registry-page dd, .registry-page a { overflow-wrap: anywhere; }
+  .registry-page .registry-actions { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; }
+  .registry-page .registry-grid { display: grid; gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+  .registry-page .registry-grid > * { min-width: 0; }
+  .registry-page .registry-form { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; }
+  .registry-page .registry-form .form-group { flex: 1 1 12rem; min-width: 0; margin: 0; }
+  .registry-page .registry-form select { width: 100%; }
+  .registry-page .registry-table { overflow-x: auto; max-width: 100%; }
+  .registry-page .registry-table caption { text-align: left; color: var(--muted); padding: .35rem .65rem; }
+  .registry-page .registry-table th[scope=row] {
+    text-align: left; font-size: inherit; color: var(--text);
+    font-weight: 650; text-transform: none; letter-spacing: normal;
+  }
+  .registry-page .registry-table td { overflow-wrap: anywhere; }
+  .registry-page .registry-table button { color: inherit; background: none; border: 0; cursor: pointer;
+    font: inherit; font-weight: inherit; text-align: left; padding: .25rem 0; }
+  .registry-page .registry-table :focus-visible, .registry-page .registry-table:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: -2px;
+  }
+  .registry-page .registry-facts { display: grid; gap: .75rem 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+  .registry-page dt { color: var(--muted); font-size: .9em; }
+  .registry-page dd { margin: .15rem 0 0; }
+  .registry-page .registry-heading { font-size: 1.06rem; text-transform: none; letter-spacing: normal; }
+  .registry-page .registry-metric { min-width: 5.5rem; }
+  .registry-page meter { display: block; width: 100%; min-width: 4rem; accent-color: var(--accent); }
+  .registry-page .registry-json { margin-top: 1rem; }
+  .registry-page .registry-json summary { cursor: pointer; color: var(--accent); }
+  .registry-page .registry-json pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: .75rem;
+    margin-top: .5rem; background: var(--bg); border-radius: var(--radius); }
+  .registry-page .registry-leader { border-inline-start: .25rem solid var(--accent); }
+  .registry-page .registry-legend { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+  .registry-page .registry-chip { padding: .2rem .5rem; background: var(--bg);
+    border: 1px solid var(--border); border-radius: var(--radius); overflow-wrap: anywhere; }
+</style>
+<div class="registry-page">
+{% block registry_content %}{% endblock %}
+</div>
+{% endblock %}

@@ -218,6 +218,12 @@ def get_dataset_quality_data(registry_dir: Path, dataset_name: str) -> list[dict
                 "registered_at": lin.get("registered_at"),
                 "validation_status": lin.get("validation_status"),
                 "label_qa_status": lin.get("label_qa_status"),
+                "quality_summary_recorded": bool(qs),
+                "recorded_issue_counts": {
+                    key: qs[key]
+                    for key in ("blocking_issues_count", "label_issues_count")
+                    if key in qs
+                },
                 "num_images": qs.get("num_images"),
                 "num_labels": qs.get("num_labels"),
                 "class_distribution": qs.get("class_distribution") or {},
@@ -260,6 +266,9 @@ def get_dataset_version_detail(registry_dir: Path, dataset_name: str, version: i
         "blocking_issues_count": qs.get("blocking_issues_count", 0),
         "label_issues_count": qs.get("label_issues_count", 0),
         "class_distribution": qs.get("class_distribution") or {},
+        "recorded_issue_counts": {
+            key: qs[key] for key in ("blocking_issues_count", "label_issues_count") if key in qs
+        },
     }
 
 
@@ -272,6 +281,11 @@ def get_dataset_diff(registry_dir: Path, dataset_name: str, v1: int, v2: int) ->
 
     def _delta(key: str) -> dict:
         va, vb = a.get(key), b.get(key)
+        # Older lineage files did not record issue counts. Keep legacy reader
+        # defaults for existing callers, but do not imply those versions had no issues.
+        if key in {"blocking_issues_count", "label_issues_count"}:
+            va = a["recorded_issue_counts"].get(key)
+            vb = b["recorded_issue_counts"].get(key)
         changed = va != vb
         if isinstance(va, int | float) and isinstance(vb, int | float):
             delta = vb - va

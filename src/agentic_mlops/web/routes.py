@@ -8,6 +8,7 @@ import shlex
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import (
@@ -141,7 +142,19 @@ def _render(request: Request, template: str, ctx: dict[str, Any]) -> HTMLRespons
     ctx.setdefault("audit_icon", _audit_icon)
     ctx.setdefault("step_icon", lambda s: _STEP_ICONS.get(s, "⚙"))
     ctx.setdefault("flash", request.query_params.get("flash", ""))
+    kind = request.query_params.get("flash_kind")
+    if kind in {"success", "info", "warning", "error"}:
+        ctx.setdefault("flash_kind", kind)
     return _tmpl(request).TemplateResponse(request, template, ctx)
+
+
+def _flash_redirect(path: str, message: str, kind: str) -> RedirectResponse:
+    query = urlencode({"flash": message, "flash_kind": kind})
+    return RedirectResponse(f"{path}?{query}", status_code=303)
+
+
+def _workflow_href(workflow_id: str) -> str:
+    return "/workflows/" + quote(workflow_id, safe="")
 
 
 # ── Dashboard ─────────────────────────────────────────────────────────────────
@@ -214,30 +227,32 @@ async def costs_summary(request: Request):
 @router.get("/workflows/prune", response_class=HTMLResponse)
 async def prune_preview(
     request: Request,
-    keep_last: int | None = None,
-    older_than_days: int | None = None,
+    keep_last: str | None = None,
+    older_than_days: str | None = None,
 ):
     from agentic_mlops.tools.run_pruner import WorkflowPruner  # noqa: PLC0415
 
     preview: dict | None = None
     error: str | None = None
-    if keep_last is not None or older_than_days is not None:
+    if keep_last or older_than_days:
         try:
-            pruner = WorkflowPruner(
-                keep_last=keep_last,
-                older_than_days=older_than_days,
-                dry_run=True,
-            )
-            result = pruner.prune(_runs(request))
-            preview = {
-                "to_delete": result.deleted,
-                "to_keep": result.kept,
-                "skipped": result.skipped,
-                "keep_last": keep_last,
-                "older_than_days": older_than_days,
-            }
-        except ValueError as exc:
-            error = str(exc)
+            keep = int(keep_last) if keep_last else None
+            days = int(older_than_days) if older_than_days else None
+        except ValueError:
+            error = "Keep last and older than days must be whole numbers."
+        else:
+            try:
+                pruner = WorkflowPruner(keep_last=keep, older_than_days=days, dry_run=True)
+                result = pruner.prune(_runs(request))
+                preview = {
+                    "to_delete": result.deleted,
+                    "to_keep": result.kept,
+                    "skipped": result.skipped,
+                    "keep_last": keep,
+                    "older_than_days": days,
+                }
+            except ValueError as exc:
+                error = str(exc)
     return _render(
         request,
         "prune.html",
@@ -262,9 +277,9 @@ async def prune_execute(
         pruner = WorkflowPruner(keep_last=keep_last, older_than_days=older_than_days)
         result = pruner.prune(_runs(request))
     except ValueError as exc:
-        return RedirectResponse(f"/?flash={str(exc)[:80]}", status_code=303)
-    msg = f"Pruned:+deleted+{result.deleted_count}+run(s),+kept+{len(result.kept)}"
-    return RedirectResponse(f"/?flash={msg}", status_code=303)
+        return _flash_redirect("/workflows/prune", str(exc)[:80], "error")
+    msg = f"Pruned: deleted {result.deleted_count} run(s), kept {len(result.kept)}"
+    return _flash_redirect("/", msg, "success")
 
 
 # ── New workflow ──────────────────────────────────────────────────────────────
@@ -300,20 +315,31 @@ async def new_workflow_submit(
     promotion_policy_path: Annotated[str, Form()] = "",
 ):
     workflow_id = workflow_id.strip()
+    is_dry = dry_run.lower() in ("true", "1", "on", "yes")
+    chosen_steps = [s for s in PIPELINE_STEPS if s in (steps or list(DEFAULT_STEPS))]
+    form = {
+        "dry": is_dry,
+        "dataset_path": dataset_path,
+        "data_yaml_path": data_yaml_path,
+        "training_runner": training_runner,
+        "approver": approver,
+        "approval_action": approval_action,
+        "model_name": model_name,
+        "training_config_path": training_config_path,
+        "promotion_policy_path": promotion_policy_path,
+    }
     if not reader.is_safe_path_id(workflow_id) or workflow_id.startswith("web-"):
         return _render(
             request,
             "new_workflow.html",
             {
                 "pipeline_steps": PIPELINE_STEPS,
-                "default_steps": DEFAULT_STEPS,
+                "default_steps": chosen_steps,
                 "default_id": workflow_id,
+                "form": form,
                 "error": "workflow_id is required and may not contain '/', '\\', '.' or '..'",
             },
         )
-
-    is_dry = dry_run.lower() in ("true", "1", "on", "yes")
-    chosen_steps = [s for s in PIPELINE_STEPS if s in (steps or list(DEFAULT_STEPS))]
 
     from agentic_mlops.contracts.approvals import ApprovalAction
     from agentic_mlops.contracts.orchestrator import OrchestratorInput
@@ -363,6 +389,7 @@ async def new_workflow_submit(
                 "pipeline_steps": PIPELINE_STEPS,
                 "default_steps": chosen_steps,
                 "default_id": workflow_id,
+                "form": form,
                 "cli_command": cli_cmd,
                 "info": (
                     "Non-dry-run workflows must be started from the CLI to support "
@@ -382,6 +409,7 @@ async def new_workflow_submit(
                 "pipeline_steps": PIPELINE_STEPS,
                 "default_steps": chosen_steps,
                 "default_id": workflow_id,
+                "form": form,
                 "error": f"Invalid input: {exc}",
             },
         )
@@ -392,7 +420,7 @@ async def new_workflow_submit(
         OrchestratorWorkflow().run(inp)
 
     asyncio.get_running_loop().run_in_executor(None, _run)
-    return RedirectResponse(f"/workflows/{workflow_id}?flash=Workflow+started", status_code=303)
+    return _flash_redirect(_workflow_href(workflow_id), "Workflow started", "success")
 
 
 # ── Workflow detail ───────────────────────────────────────────────────────────
@@ -442,7 +470,7 @@ async def workflow_tags_update(
             tagger.add(_runs(request), workflow_id, {tag_key.strip(): tag_value.strip()})
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' not found")  # noqa: B904
-    return RedirectResponse(f"/workflows/{workflow_id}?flash=Tags+updated", status_code=303)
+    return _flash_redirect(_workflow_href(workflow_id), "Tags updated", "success")
 
 
 # ── Approval ──────────────────────────────────────────────────────────────────
@@ -467,9 +495,7 @@ async def approve_form(request: Request, workflow_id: str):
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_id}' not found")
     gate = _detect_gate(state)
     if not gate:
-        return RedirectResponse(
-            f"/workflows/{workflow_id}?flash=No+approval+pending", status_code=303
-        )
+        return _flash_redirect(_workflow_href(workflow_id), "No approval pending", "info")
     actions = H4_ACTIONS if gate == "h4" else H5_ACTIONS
     return _render(
         request,
@@ -498,15 +524,11 @@ async def approve_submit(
 
     gate = _detect_gate(state)
     if not gate:
-        return RedirectResponse(
-            f"/workflows/{workflow_id}?flash=No+approval+pending", status_code=303
-        )
+        return _flash_redirect(_workflow_href(workflow_id), "No approval pending", "info")
 
     allowed = H4_ACTIONS if gate == "h4" else H5_ACTIONS
     if action not in allowed:
-        return RedirectResponse(
-            f"/workflows/{workflow_id}?flash=Invalid+action+for+{gate}", status_code=303
-        )
+        return _flash_redirect(_workflow_href(workflow_id), f"Invalid action for {gate}", "error")
 
     # Feed the decision back into the paused orchestrator run as the field the
     # relevant gate step actually reads (training_approval_action / approval_action)
@@ -675,17 +697,15 @@ def _resume_workflow(
         raise HTTPException(status_code=409, detail="Use the local training job's decision form.")
     input_file = runs_dir / workflow_id / "input.json"
     if not input_file.exists():
-        return RedirectResponse(
-            f"/workflows/{workflow_id}?flash=No+input.json+found+%E2%80%94+resume+from+CLI",
-            status_code=303,
+        return _flash_redirect(
+            _workflow_href(workflow_id), "No input.json found. Resume from the CLI.", "warning"
         )
 
     try:
         data = json.loads(input_file.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
-        return RedirectResponse(
-            f"/workflows/{workflow_id}?flash=Cannot+read+input.json%3A+{exc}",
-            status_code=303,
+        return _flash_redirect(
+            _workflow_href(workflow_id), f"Cannot read input.json: {exc}", "error"
         )
 
     data["resume"] = True
@@ -699,16 +719,15 @@ def _resume_workflow(
     try:
         inp = OrchestratorInput(**data)
     except Exception as exc:
-        return RedirectResponse(
-            f"/workflows/{workflow_id}?flash=Invalid+input%3A+{str(exc)[:80]}",
-            status_code=303,
+        return _flash_redirect(
+            _workflow_href(workflow_id), f"Invalid input: {str(exc)[:80]}", "error"
         )
 
     def _run():
         OrchestratorWorkflow().run(inp)
 
     asyncio.get_running_loop().run_in_executor(None, _run)
-    return RedirectResponse(f"/workflows/{workflow_id}?flash=Workflow+resumed", status_code=303)
+    return _flash_redirect(_workflow_href(workflow_id), "Workflow resumed", "success")
 
 
 @router.post("/workflows/{workflow_id}/resume")
@@ -1116,12 +1135,7 @@ async def dataset_diff_view(request: Request, dataset_name: str, v1: int = 0, v2
             v1 = v2 = version_nums[-1]
 
     diff = reader.get_dataset_diff(_datasets(request), dataset_name, v1, v2)
-    if diff is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Version v{v1} or v{v2} of dataset '{dataset_name}' not found",
-        )
-    return _render(
+    response = _render(
         request,
         "dataset_diff.html",
         {
@@ -1130,8 +1144,12 @@ async def dataset_diff_view(request: Request, dataset_name: str, v1: int = 0, v2
             "version_nums": version_nums,
             "v1": v1,
             "v2": v2,
+            "diff_error": f"Version v{v1} or v{v2} was not found." if diff is None else None,
         },
     )
+    if diff is None:
+        response.status_code = 404
+    return response
 
 
 # ── Model comparison ──────────────────────────────────────────────────────────

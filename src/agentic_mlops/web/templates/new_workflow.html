@@ -8,7 +8,7 @@
 </div>
 
 {% if error %}
-<div class="alert alert-error"><strong>Error:</strong> {{ error }}</div>
+<div class="alert alert-error" id="workflow-error" role="alert"><strong>Error:</strong> {{ error }}</div>
 {% endif %}
 {% if info %}
 <div class="alert alert-info">{{ info }}</div>
@@ -18,7 +18,7 @@
 <div class="alert alert-success">
   <strong>Run this command to start the workflow:</strong>
 </div>
-<pre class="cli"><button class="copy-btn">Copy</button>{{ cli_command }}</pre>
+<pre class="cli"><button type="button" class="copy-btn">Copy</button>{{ cli_command }}</pre>
 {% endif %}
 
 <form method="POST" action="/workflows/new">
@@ -29,76 +29,71 @@
       <div class="card-title">Identity</div>
 
       <div class="form-group">
-        <label>Workflow ID <span class="hint">(unique per run)</span></label>
-        <input type="text" name="workflow_id"
+        <label for="workflow-id">Workflow ID <span class="hint">(unique per run)</span></label>
+        <input type="text" name="workflow_id" id="workflow-id" {% if error %}aria-invalid="true" aria-describedby="workflow-error"{% endif %}
                value="{{ default_id }}" required
                placeholder="wf_20240101_120000">
       </div>
 
       <div class="form-group">
-        <label>Model Name</label>
-        <input type="text" name="model_name" value="yolo-model" placeholder="yolo-model">
+        <label for="model-name">Model Name</label>
+        <input type="text" name="model_name" id="model-name" value="{{ form.get('model_name', 'yolo-model') if form is defined else 'yolo-model' }}" placeholder="yolo-model">
       </div>
 
       <div class="form-group">
-        <label>Run Mode</label>
-        <input type="hidden" name="dry_run" value="true" id="dry_run_value">
-        <div class="toggle-group">
-          <label class="toggle">
-            <input type="checkbox" checked id="dry_run_toggle"
-                   onchange="document.getElementById('dry_run_value').value = this.checked">
-            <span class="toggle-slider"></span>
-          </label>
-          <span id="dry_run_label">Dry Run (no real training)</span>
-        </div>
+        <fieldset>
+          <legend>Run mode</legend>
+          <label><input type="radio" name="dry_run" value="true"{% if form is not defined or form.dry %} checked{% endif %}> Dry run (no real training)</label>
+          <label><input type="radio" name="dry_run" value="false"{% if form is defined and not form.dry %} checked{% endif %}> Show a command for real training</label>
+        </fieldset>
       </div>
     </div>
 
     <div class="card">
       <div class="card-title">Dataset</div>
       <div class="form-group">
-        <label>Dataset Path <span class="hint">(local path to YOLO dataset)</span></label>
-        <input type="text" name="dataset_path" placeholder="/path/to/dataset">
+        <label for="dataset-path">Dataset Path <span class="hint">(local path to YOLO dataset)</span></label>
+        <input type="text" name="dataset_path" id="dataset-path" value="{{ form.get('dataset_path', '') if form is defined else '' }}" placeholder="/path/to/dataset">
       </div>
       <div class="form-group">
-        <label>data.yaml Path</label>
-        <input type="text" name="data_yaml_path" placeholder="/path/to/dataset/data.yaml">
+        <label for="data-yaml-path">data.yaml Path</label>
+        <input type="text" name="data_yaml_path" id="data-yaml-path" value="{{ form.get('data_yaml_path', '') if form is defined else '' }}" placeholder="/path/to/dataset/data.yaml">
       </div>
     </div>
 
     <div class="card">
       <div class="card-title">Training</div>
       <div class="form-group">
-        <label>Training Runner</label>
-        <select name="training_runner">
-          <option value="fake" selected>fake (dry-run, writes plan only)</option>
-          <option value="local-yolo">local-yolo (requires ultralytics)</option>
-          <option value="azure-ml">azure-ml (requires azure-config)</option>
+        <label for="training-runner">Training Runner</label>
+        <select name="training_runner" id="training-runner">
+          <option value="fake" {% if (form.training_runner if form is defined else "fake") == "fake" %}selected{% endif %}>fake (dry-run, writes plan only)</option>
+          <option value="local-yolo" {% if (form.training_runner if form is defined else "fake") == "local-yolo" %}selected{% endif %}>local-yolo (requires ultralytics)</option>
+          <option value="azure-ml" {% if (form.training_runner if form is defined else "fake") == "azure-ml" %}selected{% endif %}>azure-ml (requires azure-config)</option>
         </select>
       </div>
       <div class="form-group">
-        <label>Training Config Path <span class="hint">(optional)</span></label>
-        <input type="text" name="training_config_path" placeholder="configs/training.yaml">
+        <label for="training-config-path">Training Config Path <span class="hint">(optional)</span></label>
+        <input type="text" name="training_config_path" id="training-config-path" value="{{ form.get('training_config_path', '') if form is defined else '' }}" placeholder="configs/training.yaml">
       </div>
       <div class="form-group">
-        <label>Promotion Policy Path <span class="hint">(optional)</span></label>
-        <input type="text" name="promotion_policy_path" placeholder="configs/promotion_policy.yaml">
+        <label for="promotion-policy-path">Promotion Policy Path <span class="hint">(optional)</span></label>
+        <input type="text" name="promotion_policy_path" id="promotion-policy-path" value="{{ form.get('promotion_policy_path', '') if form is defined else '' }}" placeholder="configs/promotion_policy.yaml">
       </div>
     </div>
 
     <div class="card">
       <div class="card-title">Approval (optional)</div>
       <div class="form-group">
-        <label>Approver Name</label>
-        <input type="text" name="approver" placeholder="jane.doe">
+        <label for="approver">Approver Name</label>
+        <input type="text" name="approver" id="approver" value="{{ form.get('approver', '') if form is defined else '' }}" placeholder="jane.doe">
       </div>
       <div class="form-group">
-        <label>Pre-set Approval Action <span class="hint">(skip interactive gate)</span></label>
-        <select name="approval_action">
+        <label for="approval-action">Pre-set Approval Action <span class="hint">(skip interactive gate)</span></label>
+        <select name="approval_action" id="approval-action">
           <option value="">— choose at runtime —</option>
-          <option value="approve_model">approve_model</option>
-          <option value="reject_model">reject_model</option>
-          <option value="request_retraining">request_retraining</option>
+          <option value="approve_model" {% if form is defined and form.approval_action == "approve_model" %}selected{% endif %}>approve_model</option>
+          <option value="reject_model" {% if form is defined and form.approval_action == "reject_model" %}selected{% endif %}>reject_model</option>
+          <option value="request_retraining" {% if form is defined and form.approval_action == "request_retraining" %}selected{% endif %}>request_retraining</option>
         </select>
       </div>
     </div>
@@ -106,7 +101,8 @@
 
   <div>
     <div class="card">
-      <div class="card-title">Pipeline Steps</div>
+      <fieldset>
+      <legend class="card-title">Pipeline Steps</legend>
       <p class="muted mb-2" style="font-size:12.5px">Select the steps to include (in canonical order).</p>
       <div class="checkboxes">
         {% for step in pipeline_steps %}
@@ -117,6 +113,7 @@
         </label>
         {% endfor %}
       </div>
+      </fieldset>
     </div>
 
     <div class="alert alert-info" style="margin-top:0">
@@ -126,23 +123,11 @@
     </div>
 
     <div style="display:flex; gap:10px; margin-top:4px">
-      <button type="submit" class="btn btn-primary">▶ Start Workflow</button>
+      <button type="submit" class="btn btn-primary">Start Workflow</button>
       <a href="/" class="btn btn-secondary">Cancel</a>
     </div>
   </div>
 
 </div>
 </form>
-{% endblock %}
-
-{% block scripts %}
-<script>
-  const toggle = document.getElementById('dry_run_toggle');
-  const label  = document.getElementById('dry_run_label');
-  toggle.addEventListener('change', () => {
-    label.textContent = toggle.checked
-      ? 'Dry Run (no real training)'
-      : 'Real Run — will show CLI command';
-  });
-</script>
 {% endblock %}

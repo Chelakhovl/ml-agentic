@@ -12,8 +12,8 @@
   <div class="card-title">Select Workflows</div>
   <form method="get" action="/workflows/compare" style="display:flex; gap:14px; align-items:flex-end; flex-wrap:wrap">
     <div>
-      <label style="font-size:11px; margin-bottom:4px">Run A (baseline)</label>
-      <select name="a" style="width:220px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; font-size:13px; background:var(--surface)">
+      <label for="a" style="font-size:11px; margin-bottom:4px">Run A (baseline)</label>
+      <select name="a" id="a" required style="width:min(220px, 100%); padding:8px 10px; border:1px solid var(--border); border-radius:8px; font-size:13px; background:var(--surface)">
         <option value="">— select —</option>
         {% for wf in workflows %}
         <option value="{{ wf.workflow_id }}" {{ 'selected' if wf.workflow_id == ref_a else '' }}>
@@ -23,8 +23,8 @@
       </select>
     </div>
     <div>
-      <label style="font-size:11px; margin-bottom:4px">Run B (new)</label>
-      <select name="b" style="width:220px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; font-size:13px; background:var(--surface)">
+      <label for="b" style="font-size:11px; margin-bottom:4px">Run B (new)</label>
+      <select name="b" id="b" required style="width:min(220px, 100%); padding:8px 10px; border:1px solid var(--border); border-radius:8px; font-size:13px; background:var(--surface)">
         <option value="">— select —</option>
         {% for wf in workflows %}
         <option value="{{ wf.workflow_id }}" {{ 'selected' if wf.workflow_id == ref_b else '' }}>
@@ -41,7 +41,7 @@
 </div>
 
 {% if error %}
-<div class="alert alert-error">{{ error }}</div>
+<div class="alert alert-error" role="alert">{{ error }}</div>
 {% endif %}
 
 {% if diff %}
@@ -70,6 +70,7 @@
   <div class="card-title">Step Status Diff</div>
   {% if diff.step_diffs %}
   <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Run comparison data">
   <table style="font-size:13px">
     <thead>
       <tr>
@@ -81,7 +82,7 @@
     </thead>
     <tbody>
     {% for s in diff.step_diffs %}
-    <tr {{ 'style="background:#fffbf0"' if s.changed else '' }}>
+    <tr {{ 'style="background:var(--warning-bg)"' if s.changed else '' }}>
       <td class="mono" style="font-size:12px">{{ step_icon(s.name) }} {{ s.name }}</td>
       <td>
         {% if s.status_a %}
@@ -93,11 +94,11 @@
         <span class="badge {{ status_class(s.status_b) }}">{{ s.status_b }}</span>
         {% else %}<span class="muted">—</span>{% endif %}
       </td>
-      <td>{% if s.changed %}<span style="color:var(--orange)">●</span>{% else %}<span class="muted">·</span>{% endif %}</td>
+      <td>{% if s.changed %}<span class="badge badge-pending">Changed</span>{% else %}<span class="muted">·</span>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   </div>
   {% else %}
   <p class="muted">No common steps.</p>
@@ -125,6 +126,7 @@
 <div class="card">
   <div class="card-title">Metric Deltas</div>
   {% if diff.metric_diffs %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Run comparison data">
   <table style="font-size:13px">
     <thead>
       <tr>
@@ -161,7 +163,7 @@
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p class="muted">No metric data available in either run.</p>
   {% endif %}
@@ -172,8 +174,8 @@
 <!-- error already shown above -->
 {% else %}
 <div class="empty-state">
-  <div class="empty-icon">⇄</div>
-  <p>Select two workflow runs above to compare them.</p>
+
+  {% if workflows %}<p>Select two workflow runs above to compare them.</p>{% else %}<p>No workflows to compare yet. <a href="/workflows/new">Start a workflow</a>.</p>{% endif %}
 </div>
 {% endif %}
 {% endblock %}

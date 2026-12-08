@@ -1,0 +1,36 @@
+<script>
+  document.querySelectorAll('[data-observability-copy]').forEach((button) => {
+    button.hidden = false;
+    button.addEventListener('click', async () => {
+      const status = button.parentElement.querySelector('[data-observability-copy-status]');
+      const code = document.getElementById(button.dataset.observabilityCopy);
+      try {
+        await navigator.clipboard.writeText(code.textContent.trim());
+        status.textContent = 'Command copied.';
+      } catch {
+        status.textContent = 'Clipboard unavailable. Select the command and copy it manually.';
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-observability-filter]').forEach((form) => {
+    const query = form.querySelector('input');
+    const container = document.getElementById(form.dataset.observabilityFilter);
+    const rows = [...container.querySelectorAll('[data-observability-sample]')];
+    const status = form.querySelector('[role="status"]');
+    const apply = () => {
+      const filter = query.value.trim().toLowerCase();
+      let visible = 0;
+      rows.forEach((row) => {
+        row.hidden = !row.dataset.observabilitySample.toLowerCase().includes(filter);
+        if (!row.hidden) visible += 1;
+      });
+      status.textContent = visible ? `Showing ${visible} of ${rows.length} samples.` : 'No samples match this image ID.';
+    };
+    form.hidden = false;
+    form.addEventListener('submit', (event) => event.preventDefault());
+    form.addEventListener('reset', () => setTimeout(apply, 0));
+    query.addEventListener('input', apply);
+    apply();
+  });
+</script>
