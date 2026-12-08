@@ -42,9 +42,10 @@ class TrainingJobStatus(StrEnum):
 
 
 class LocalReproducibility(BaseModel):
-    """Opt-in CPU controls; replay is supported within a pinned runtime, not across platforms."""
+    """Opt-in local controls; match the runtime and hardware for replay."""
 
     model_config = ConfigDict(extra="forbid")
+    device: Literal["cpu", "cuda"] = "cpu"
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
     deterministic: bool = True
     workers: int = Field(default=0, ge=0, le=32)

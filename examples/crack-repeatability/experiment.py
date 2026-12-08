@@ -45,7 +45,7 @@ def _read(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def train(work: Path, name: str) -> None:
+def train(work: Path, name: str, device: str = "cpu") -> None:
     weights = work / "yolo11n.pt"
     if _digest(weights) != "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1":
         raise ValueError("Expected the reviewed Ultralytics v8.3.0 YOLO11n checkpoint.")
@@ -62,6 +62,7 @@ def train(work: Path, name: str) -> None:
                 "project": "train",
                 "name": name,
                 "local_reproducibility": {
+                    "device": device,
                     "seed": 42,
                     "deterministic": True,
                     "workers": 0,
@@ -133,9 +134,14 @@ def repeatability(work: Path) -> None:
             )
     inputs = [
         {
-            key: item[key]
+            key: item.get(key)
             for key in (
                 "device",
+                "platform",
+                "cuda_runtime",
+                "gpu_name",
+                "gpu_compute_capability",
+                "gpu_memory_bytes",
                 "python",
                 "packages",
                 "dataset_yaml_sha256",
@@ -264,12 +270,30 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path)
     parser.add_argument("stage", choices=("train", "repeatability", "development", "external"))
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--jobs", type=int, choices=(1, 2, 3), default=1)
     args = parser.parse_args()
     work = args.work.resolve()
+    if args.device == "cuda" and args.stage != "train":
+        parser.error("--device cuda only applies to training; assessment stays on CPU")
     if args.stage == "train":
+        if args.device == "cuda":
+            if args.jobs != 1:
+                parser.error("CUDA training uses one job at a time")
+            try:
+                import torch
+            except ImportError:
+                parser.error("Install a CUDA-capable PyTorch build on the training machine")
+            if (
+                not torch.version.cuda
+                or not torch.cuda.is_available()
+                or torch.cuda.device_count() != 1
+            ):
+                parser.error("CUDA requires exactly one visible GPU; refusing CPU fallback")
+        if any((work / name).exists() for name in _CHOICES):
+            parser.error("Use a fresh work directory; refusing to overwrite existing trials")
         with ThreadPoolExecutor(args.jobs) as pool:
-            list(pool.map(lambda name: train(work, name), _CHOICES))
+            list(pool.map(lambda name: train(work, name, args.device), _CHOICES))
     elif args.stage == "repeatability":
         repeatability(work)
     elif args.stage == "development":

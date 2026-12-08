@@ -477,3 +477,66 @@ def test_reproducibility_config_rejects_typos_and_invalid_thread_count():
         TrainingConfig(local_reproducibility={"cpu_threads": 0})
     with pytest.raises(ValueError, match="deterministc"):
         TrainingConfig(local_reproducibility={"deterministc": False})
+
+
+@pytest.mark.parametrize(
+    ("visible_gpus", "actual_device", "expected"),
+    [
+        (0, "cpu", "refusing CPU fallback"),
+        (2, "cuda:0", "exactly one GPU"),
+        (1, "cpu", "did not train on the requested CUDA device"),
+        (1, "cuda:0", None),
+    ],
+)
+def test_cuda_training_is_explicit_and_recorded(
+    tmp_path, monkeypatch, mock_yolo_cls, visible_gpus, actual_device, expected
+):
+    import sys
+    from types import SimpleNamespace
+
+    from agentic_mlops.contracts.training import LocalReproducibility
+
+    mock_yolo, model = mock_yolo_cls
+    model.trainer.device = actual_device
+    cuda_device = MagicMock()
+    cuda_device.__str__.return_value = "cuda:0"
+    monkeypatch.setitem(
+        sys.modules,
+        "torch",
+        SimpleNamespace(
+            cuda=SimpleNamespace(
+                is_available=lambda: visible_gpus > 0,
+                device_count=lambda: visible_gpus,
+                get_device_properties=lambda _: SimpleNamespace(
+                    name="Test GPU", major=8, minor=6, total_memory=42
+                ),
+            ),
+            version=SimpleNamespace(cuda="12.8"),
+            device=MagicMock(return_value=cuda_device),
+            get_num_threads=lambda: 2,
+            set_num_threads=MagicMock(),
+        ),
+    )
+    inp = _make_input(tmp_path)
+    inp.training_config.local_reproducibility = LocalReproducibility(device="cuda")
+    out = tmp_path / "artifacts"
+    with patch("agentic_mlops.tools.training_runner._import_yolo", return_value=mock_yolo):
+        result = LocalYOLOTrainingRunner().run(inp, out)
+
+    report_path = out / "reproducibility.json"
+    if expected:
+        assert not result.success
+        assert expected in result.message
+        assert not report_path.exists()
+        assert not (out / "best.pt").exists()
+        if visible_gpus != 1:
+            mock_yolo.assert_not_called()
+        return
+
+    assert result.success
+    assert model.train.call_args.kwargs["device"] is cuda_device
+    report = json.loads(report_path.read_text())
+    assert report["device"] == "cuda:0"
+    assert report["cuda_runtime"] == "12.8"
+    assert report["gpu_name"] == "Test GPU"
+    assert report["gpu_compute_capability"] == [8, 6]
