@@ -95,6 +95,7 @@
         if (pre && window.getSelection) {
           const range = document.createRange();
           range.selectNodeContents(pre);
+          if (button.parentNode === pre) range.setStartAfter(button);
           const selection = window.getSelection();
           selection.removeAllRanges();
           selection.addRange(range);

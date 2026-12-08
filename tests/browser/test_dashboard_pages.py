@@ -238,6 +238,16 @@ def test_all_dashboard_views_share_a_responsive_shell(tmp_path):
         expect(page.locator("html")).to_have_attribute("data-theme", "dark")
         expect(color).to_have_attribute("aria-pressed", "true")
 
+        page.goto(base + "/workflows/new")
+        page.get_by_role("radio", name="Show a command for real training").check()
+        page.locator('form[action="/workflows/new"] button[type="submit"]').click()
+        page.evaluate("() => { navigator.clipboard.writeText = async () => { throw Error(); }; }")
+        page.get_by_role("button", name="Copy", exact=True).click()
+        expect(page.get_by_role("button", name="Copy manually")).to_be_visible()
+        selected = page.evaluate("String(window.getSelection())")
+        assert selected.startswith("agentic-mlops run-workflow")
+        assert "Copy manually" not in selected
+
         assert page.goto(base + "/workflows/not-found").status == 404
         expect(page.get_by_role("link", name="Back to dashboard")).to_be_visible()
         response = page.request.get(
