@@ -10,9 +10,10 @@ from __future__ import annotations
 import json
 import math
 import platform
+import shlex
 import shutil
-import time
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from hashlib import file_digest
@@ -20,6 +21,22 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from agentic_mlops.azure_jobs.azure_job_runtime import (
+    AzureJobStopped,
+    azure_device,
+    copy_outputs,
+    digest_args,
+    download_output,
+    ensure_submission_ready,
+    file_input,
+    hash_file,
+    output_port,
+    seed_model,
+    staged_dataset,
+    verify_receipt_data,
+    wait_for_job,
+    worker_receipt,
+)
 from agentic_mlops.contracts.training import (
     LocalReproducibility,
     TrainingArtifact,
@@ -302,8 +319,6 @@ class LocalYOLOTrainingRunner:
 
 # ── Azure ML runner ────────────────────────────────────────────────────────────
 
-_AZURE_TERMINAL_STATES = {"Completed", "Failed", "Canceled", "CancelRequested", "NotResponding"}
-
 
 class AzureMLTrainingRunner:
     """Submits a YOLO CommandJob to Azure ML, streams logs, downloads outputs.
@@ -311,8 +326,15 @@ class AzureMLTrainingRunner:
     Inject FakeAzureMLClientFactory for tests — no real Azure calls made.
     """
 
-    def __init__(self, config: AzureMLConfig, client_factory: Any = None) -> None:
+    def __init__(
+        self,
+        config: AzureMLConfig,
+        client_factory: Any = None,
+        *,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
         self._config = config
+        self._should_cancel = should_cancel
         if client_factory is None:
             from agentic_mlops.integrations.azure_ml_client import (  # noqa: PLC0415
                 DefaultAzureMLClientFactory,
@@ -325,6 +347,8 @@ class AzureMLTrainingRunner:
         artifacts_dir.mkdir(parents=True, exist_ok=True)
         cfg = inp.training_config
         started_at = datetime.now(tz=UTC).isoformat()
+        azure_name = None
+        status = "NotSubmitted"
 
         logger.info(
             "AzureMLTrainingRunner starting",
@@ -332,6 +356,7 @@ class AzureMLTrainingRunner:
         )
 
         try:
+            ensure_submission_ready(self._config.job.download_outputs, self._should_cancel)
             ml_client = self._factory.create(self._config)
             job = self._build_job(inp, cfg)
             self._write_job_request(job, artifacts_dir)
@@ -340,43 +365,35 @@ class AzureMLTrainingRunner:
 
             logger.info("Azure ML job submitted", extra={"azure_job_name": azure_name})
 
-            if self._config.job.stream_logs:
-                ml_client.jobs.stream(azure_name)
-                final = ml_client.jobs.get(azure_name)
-            else:
-                final = self._wait_for_completion(ml_client, azure_name)
-
+            status = "Submitted"
+            final = self._wait_for_completion(ml_client, azure_name)
+            status = final.status
             completed_at = datetime.now(tz=UTC).isoformat()
-
-            if final.status != "Completed":
-                return self._failed_output(
-                    cfg,
-                    azure_name,
-                    final.status,
-                    f"Azure ML job ended with status '{final.status}'",
-                    started_at,
-                    completed_at,
-                )
-
-            if self._config.job.download_outputs:
-                ml_client.jobs.download(
-                    azure_name,
-                    output_name=self._config.job.output_name,
-                    download_path=str(artifacts_dir),
-                )
-
-            best_pt = self._find_and_promote(artifacts_dir, "best.pt")
-            if best_pt is None:
-                return self._failed_output(
-                    cfg,
-                    azure_name,
-                    "Completed",
-                    "best.pt not found in downloaded outputs",
-                    started_at,
-                    completed_at,
-                )
-
-            training_artifacts = self._collect_artifacts(artifacts_dir)
+            if status != "Completed":
+                raise ValueError(f"Azure ML job ended with status '{status}'")
+            name = self._config.job.output_name
+            source = download_output(ml_client.jobs, azure_name, name, artifacts_dir)
+            receipt = worker_receipt(
+                source, self._config.job.training_device, hash_file(source / "best.pt")
+            )
+            verify_receipt_data(receipt, inp)
+            files = copy_outputs(
+                source,
+                artifacts_dir,
+                ("best.pt", "azure_runtime.json"),
+                ("last.pt", "results.csv", "args.yaml", "runtime_data.yaml"),
+            )
+            kinds = {
+                "best.pt": "weights",
+                "last.pt": "weights",
+                "results.csv": "log",
+                "args.yaml": "config",
+            }
+            training_artifacts = [
+                TrainingArtifact(name=k, path=v["path"], artifact_type=kinds.get(k, "report"))
+                for k, v in files.items()
+            ]
+            best_pt = artifacts_dir / "best.pt"
             output = TrainingOutput(
                 success=True,
                 message=f"Azure ML job '{azure_name}' completed successfully.",
@@ -394,19 +411,27 @@ class AzureMLTrainingRunner:
                 remote_completed_at=completed_at,
                 training_artifacts=training_artifacts,
                 artifacts=[a.path for a in training_artifacts],
+                metadata={
+                    "azure_job_name": azure_name,
+                    "azure_output_name": name,
+                    "dataset_input": staged_dataset(self._config.data.asset_uri, inp.dataset_path),
+                    **receipt,
+                    "files": files,
+                    "runtime": receipt,
+                },
             )
             self._write_output(output, artifacts_dir)
             return output
 
         except Exception as exc:
+            if isinstance(exc, AzureJobStopped):
+                status = exc.status
             logger.error("AzureMLTrainingRunner failed", extra={"error": str(exc)})
-            return TrainingOutput(
-                success=False,
-                message=str(exc),
-                mode=TrainingMode.AZURE_TRAIN,
-                job_status=TrainingJobStatus.FAILED,
-                errors=[str(exc)],
+            output = self._failed_output(
+                cfg, azure_name, status, str(exc), started_at, datetime.now(tz=UTC).isoformat()
             )
+            self._write_output(output, artifacts_dir)
+            return output
 
     # ── Job construction ───────────────────────────────────────────────────────
 
@@ -414,27 +439,38 @@ class AzureMLTrainingRunner:
         from azure.ai.ml import Input, Output, command  # noqa: PLC0415
         from azure.ai.ml.constants import AssetTypes, InputOutputModes  # noqa: PLC0415
 
-        dataset_path = self._config.data.asset_uri or inp.dataset_path
+        dataset_path = staged_dataset(self._config.data.asset_uri, inp.dataset_path)
         input_mode = (
             InputOutputModes.RO_MOUNT
             if self._config.data.input_mode == "ro_mount"
             else InputOutputModes.DOWNLOAD
         )
         dataset_input = Input(type=AssetTypes.URI_FOLDER, path=dataset_path, mode=input_mode)
-        datayaml_input = Input(type=AssetTypes.URI_FILE, path=inp.data_yaml_path)
+        datayaml_input = Input(type=AssetTypes.URI_FILE, path=file_input(inp.data_yaml_path))
         model_output = Output(type=AssetTypes.URI_FOLDER)
+        name = output_port(self._config.job.output_name)
+        device = azure_device(self._config.job.training_device)
+        model_arg, seed = seed_model(cfg.model)
+        inputs = {"dataset": dataset_input, "data_yaml": datayaml_input}
+        if seed is not None:
+            inputs["seed_weights"] = seed
 
         code_dir = str(Path(__file__).parent.parent / "azure_jobs")
         cmd = (
             "python train_yolo.py"
-            " --dataset-path ${{inputs.dataset}}"
-            " --data-yaml ${{inputs.data_yaml}}"
-            f" --model {cfg.model}"
+            ' --dataset-path "${{inputs.dataset}}"'
+            ' --data-yaml "${{inputs.data_yaml}}"'
+            f" --model {model_arg}"
             f" --epochs {cfg.epochs}"
             f" --imgsz {cfg.imgsz}"
             f" --batch {cfg.batch}"
             f" --patience {cfg.patience}"
-            " --output-dir ${{outputs.model_output}}"
+            f" --device {device}"
+            f" --optimizer {shlex.quote(cfg.optimizer)}"
+            + digest_args(inp, weights=cfg.model)
+            + ' --output-dir "${{outputs.'
+            + name
+            + '}}"'
         )
 
         env = self._build_environment()
@@ -442,8 +478,9 @@ class AzureMLTrainingRunner:
         return command(
             code=code_dir,
             command=cmd,
-            inputs={"dataset": dataset_input, "data_yaml": datayaml_input},
-            outputs={self._config.job.output_name: model_output},
+            inputs=inputs,
+            outputs={name: model_output},
+            timeout=self._config.job.timeout_minutes * 60,
             environment=env,
             compute=self._config.compute_name,
             experiment_name=self._config.experiment_name,
@@ -463,62 +500,13 @@ class AzureMLTrainingRunner:
     # ── Polling ────────────────────────────────────────────────────────────────
 
     def _wait_for_completion(self, ml_client: Any, azure_name: str) -> Any:
-        deadline = time.monotonic() + self._config.job.timeout_minutes * 60
-        poll_interval = 30
-
-        while time.monotonic() < deadline:
-            job = ml_client.jobs.get(azure_name)
-            if job.status in _AZURE_TERMINAL_STATES:
-                return job
-            logger.info(
-                "Azure ML job polling",
-                extra={"azure_job_name": azure_name, "status": job.status},
-            )
-            remaining = deadline - time.monotonic()
-            time.sleep(min(poll_interval, max(0, remaining)))
-
-        logger.warning(
-            "Azure ML job timed out",
-            extra={
-                "azure_job_name": azure_name,
-                "timeout_minutes": self._config.job.timeout_minutes,
-            },
+        return wait_for_job(
+            ml_client.jobs,
+            azure_name,
+            seconds=self._config.job.timeout_minutes * 60,
+            stream=self._config.job.stream_logs,
+            should_cancel=self._should_cancel,
         )
-        try:
-            ml_client.jobs.cancel(azure_name)
-        except Exception:
-            pass
-        return ml_client.jobs.get(azure_name)
-
-    # ── Artifact helpers ───────────────────────────────────────────────────────
-
-    def _find_and_promote(self, artifacts_dir: Path, filename: str) -> Path | None:
-        """Find a file anywhere under artifacts_dir; copy to artifacts_dir root if in subdir."""
-        matches = list(artifacts_dir.rglob(filename))
-        if not matches:
-            return None
-        found = matches[0]
-        target = artifacts_dir / filename
-        if found != target:
-            shutil.copy2(found, target)
-        return target
-
-    def _collect_artifacts(self, artifacts_dir: Path) -> list[TrainingArtifact]:
-        # Promote all key files to artifacts_dir root (they may be in subdirectories)
-        for fname in ("last.pt", "results.csv", "args.yaml"):
-            self._find_and_promote(artifacts_dir, fname)
-        artifacts: list[TrainingArtifact] = []
-        for weight_name in ("best.pt", "last.pt"):
-            p = artifacts_dir / weight_name
-            if p.exists():
-                artifacts.append(
-                    TrainingArtifact(name=weight_name, path=str(p), artifact_type="weights")
-                )
-        for fname, atype in (("results.csv", "log"), ("args.yaml", "config")):
-            p = artifacts_dir / fname
-            if p.exists():
-                artifacts.append(TrainingArtifact(name=fname, path=str(p), artifact_type=atype))
-        return artifacts
 
     # ── Output helpers ─────────────────────────────────────────────────────────
 
@@ -536,7 +524,11 @@ class AzureMLTrainingRunner:
             message=message,
             job_id=azure_name,
             mode=TrainingMode.AZURE_TRAIN,
-            job_status=TrainingJobStatus.FAILED,
+            job_status=(
+                TrainingJobStatus.CANCELLED
+                if azure_status in {"Canceled", "Cancelled", "CancelRequested"}
+                else TrainingJobStatus.FAILED
+            ),
             azure_job_name=azure_name,
             azure_job_status=azure_status,
             azure_compute_name=self._config.compute_name,
@@ -552,6 +544,7 @@ class AzureMLTrainingRunner:
             "experiment_name": self._config.experiment_name,
             "tags": self._config.job.tags,
             "output_name": self._config.job.output_name,
+            "requested_device": self._config.job.training_device,
         }
         dn = getattr(job, "display_name", None)
         if isinstance(dn, str):

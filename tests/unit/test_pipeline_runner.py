@@ -181,23 +181,12 @@ class TestAzureMLPipelineRunnerBehavior:
                 client = super().create(cfg)
 
                 # Override download to create eval output but NOT best.pt
-                def _download_no_best(name, output_name="", download_path="", all_outputs=False):
-                    if all_outputs:
-                        from pathlib import Path as _P  # noqa: PLC0415
+                original = client.jobs.download
 
-                        eval_dir = _P(download_path) / "eval_step" / "eval_output"
-                        eval_dir.mkdir(parents=True, exist_ok=True)
-                        (eval_dir / "metrics.json").write_text(
-                            '{"map50":0.5,"map50_95":0.3,"precision":0.5,"recall":0.5,'
-                            '"per_class_metrics":{}}',
-                            encoding="utf-8",
-                        )
-                        # train_step dir created but NO best.pt
-                        (_P(download_path) / "train_step" / "model_output").mkdir(
-                            parents=True, exist_ok=True
-                        )
-                    else:
-                        (_P(download_path) / output_name).mkdir(parents=True, exist_ok=True)
+                def _download_no_best(name, output_name="", download_path=""):
+                    original(name, output_name=output_name, download_path=download_path)
+                    if output_name == cfg.pipeline.train_output_name:
+                        (Path(download_path) / "named-outputs" / output_name / "best.pt").unlink()
 
                 client.jobs.download = _download_no_best
                 return client
@@ -221,18 +210,14 @@ class TestAzureMLPipelineRunnerBehavior:
             def create(self, cfg):
                 client = super().create(cfg)
 
-                def _download_no_metrics(name, output_name="", download_path="", all_outputs=False):
-                    from pathlib import Path as _P  # noqa: PLC0415
+                original = client.jobs.download
 
-                    if all_outputs:
-                        train_dir = _P(download_path) / "train_step" / "model_output"
-                        train_dir.mkdir(parents=True, exist_ok=True)
-                        (train_dir / "best.pt").write_bytes(b"pt")
-                        (train_dir / "last.pt").write_bytes(b"pt")
-                        (_P(download_path) / "eval_step" / "eval_output").mkdir(
-                            parents=True, exist_ok=True
-                        )
-                        # No metrics.json written
+                def _download_no_metrics(name, output_name="", download_path=""):
+                    original(name, output_name=output_name, download_path=download_path)
+                    if output_name == cfg.pipeline.eval_output_name:
+                        (
+                            Path(download_path) / "named-outputs" / output_name / "metrics.json"
+                        ).unlink()
 
                 client.jobs.download = _download_no_metrics
                 return client
@@ -254,6 +239,7 @@ class TestAzureMLPipelineRunnerBehavior:
 
     def test_stream_logs_true_calls_stream(self, tmp_path: Path) -> None:
         config = _minimal_config()
+        config.pipeline.stream_logs = True
         factory = FakeAzureMLClientFactory(job_status="Completed")
         runner = AzureMLPipelineRunner(config=config, client_factory=factory)
 
@@ -312,7 +298,7 @@ class TestAzureMLPipelineRunnerBehavior:
             )
 
         client = factory.last_client
-        assert len(client.jobs.downloaded) == 0
+        assert client is None
 
     def test_exception_returns_failed_outputs(self, tmp_path: Path) -> None:
         config = _minimal_config()
@@ -461,9 +447,9 @@ class TestAzureMLPipelineRunnerJobConstruction:
                 pass  # DSL decorator wiring may fail in mocked env; we only need captured_commands
 
         eval_cmds = [c for c in captured_commands if "eval_yolo.py" in c]
-        assert any(
-            "/best.pt" in c for c in eval_cmds
-        ), f"Expected /best.pt in eval command, got: {eval_cmds}"
+        assert any("/best.pt" in c for c in eval_cmds), (
+            f"Expected /best.pt in eval command, got: {eval_cmds}"
+        )
 
 
 # ── TestAzureMLPipelineConfig ──────────────────────────────────────────────────
@@ -652,16 +638,22 @@ class TestOrchestratorPipelineIntegration:
     def test_step_evaluation_uses_pipeline_eval_path_when_present(self, tmp_path: Path) -> None:
         from agentic_mlops.contracts.orchestrator import OrchestratorInput  # noqa: PLC0415
         from agentic_mlops.workflows.orchestrator import OrchestratorWorkflow  # noqa: PLC0415
+        from agentic_mlops.workflows.release import evidence_digest
 
-        # Write a pre-computed eval output JSON
+        # Write the downloaded proof and pin both saved reports in state.
         eval_dir = tmp_path / "evaluation"
         eval_dir.mkdir(parents=True)
+        weights = tmp_path / "best.pt"
+        weights.write_bytes(b"mocked current job weights")
+        report = eval_dir / "evaluation_report.json"
+        report.write_text("{}", encoding="utf-8")
         eval_output = EvaluationOutput(
             success=True,
             message="pipeline eval done",
             mode=EvaluationMode.AZURE_PIPELINE_EVAL,
             runner="azure-ml-pipeline",
-            model_path="pipeline",
+            model_path=str(weights),
+            metadata={"runtime": {"weights_sha256": evidence_digest(weights)}},
             artifacts=[],
         )
         eval_out_path = eval_dir / "evaluation_output.json"
@@ -683,7 +675,9 @@ class TestOrchestratorPipelineIntegration:
         output_root.mkdir(parents=True, exist_ok=True)
         step_outputs = {
             "training": {
-                "best_weights_path": "fake/best.pt",
+                "best_weights_path": str(weights),
+                "pipeline_eval_output_sha256": evidence_digest(eval_out_path),
+                "pipeline_eval_report_sha256": evidence_digest(report),
                 "job_status": "completed",
                 "pipeline_eval_output_path": str(eval_out_path),
             }
@@ -694,6 +688,12 @@ class TestOrchestratorPipelineIntegration:
         assert outcome.success
         assert outcome.status_label == "COMPLETED"
         assert outcome.key_outputs["output_json_path"] == str(eval_out_path)
+        assert outcome.key_outputs["weights_sha256"] == evidence_digest(weights)
+
+        report.write_text('{"success": true}', encoding="utf-8")
+        outcome = orch._step_evaluation(inp, output_root, step_outputs, azure_config=None)
+        assert not outcome.success
+        assert "has changed" in outcome.errors[0]
 
     def test_step_evaluation_missing_pipeline_eval_file_fails(self, tmp_path: Path) -> None:
         from agentic_mlops.contracts.orchestrator import OrchestratorInput  # noqa: PLC0415

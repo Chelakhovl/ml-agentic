@@ -169,12 +169,10 @@ github_actions:
   # GITHUB_ACTIONS_TOKEN env var (PAT with actions:write)
 ```
 
-**Azure ML state backend (horizontal scaling):**
-
-```bash
-agentic-mlops run-workflow --workflow-id wf_001 --config configs/orchestrator.yaml \
-  --state-backend azure_blob --azure-config configs/azure_ml.yaml
-```
+**Azure Blob state backend:** use a pre-existing container and set `state_backend: azure_blob`,
+`state_blob_container` and `azure_config_path` in the workflow YAML. Prefer Entra authentication
+with `storage.account_url`. Confirm the [state and audit format](docs/azure-pilot.md) before
+switching an existing run. Workflow artifacts and the dashboard are still separate from state.
 
 ---
 
@@ -237,7 +235,7 @@ examples and every runner/backend option.
 | Command | Description |
 |---|---|
 | `agentic-mlops deploy-model <model.pt> --model-name foo --export-format onnx` | Export + smoke-test + release locally; add `--target production` for H6 gate |
-| `agentic-mlops deploy-model --model-name foo --backend azure_ml --azure-config configs/azure_ml.yaml` | Deploy to a real Azure ML Managed Online Endpoint |
+| Azure managed endpoint deployment | Requires [explicit release evidence and a probe](docs/azure-serving.md) |
 | `agentic-mlops deploy-model <model.pt> --model-name foo --backend docker --docker-config configs/docker.yaml` | Build a Docker image and push to a registry |
 | `agentic-mlops deploy-model <model.pt> --model-name foo --backend aks --docker-config ... --aks-config ...` | Deploy to AKS via `kubectl apply` |
 | `agentic-mlops deploy-model ... --canary-percentage 20` | Canary rollout — send 20% traffic to new deployment, 80% to incumbent (Azure ML backend) |
@@ -253,6 +251,13 @@ examples and every runner/backend option.
 | `agentic-mlops run-workflow --workflow-id wf_001 --config configs/orchestrator.yaml` | Configurable 1–11 step pipeline with persistent state, audit log, and resume |
 
 ### Web Dashboard
+
+For Entra/OIDC sign-in, configure the tenant-specific HTTPS issuer and audience,
+and assign the Entra app role `MLOps.Dashboard.Reader` or
+`MLOps.Dashboard.Approver`. Approvers can act on existing legacy approval
+requests; OIDC does not enable the local training queue or Model Hub. Approvals
+use the authenticated identity, not the name entered into the form.
+
 
 | Command | Description |
 |---|---|
@@ -419,38 +424,18 @@ in `configs/orchestrator.yaml` for fully automated pipelines via `run-workflow`.
 
 ## Azure ML Setup
 
-```bash
-pip install -e ".[dev,azure]"
-az login   # or set service principal env vars:
-#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_CLIENT_SECRET
+The [Azure ML pilot runbook](docs/azure-pilot.md) covers workspace access, compute, quota,
+environment versions and budget checks. The project submits jobs to existing compute; it
+does not provision a workspace, GPU pool, or AKS cluster.
 
-cp configs/azure_ml.example.yaml configs/azure_ml.yaml
-# Edit: subscription_id, resource_group, workspace_name, compute_name, environment_name
-```
-
-Run the full pipeline on Azure ML (training + evaluation + Azure ML registry + endpoint):
-
-```bash
-agentic-mlops run-workflow \
-  --workflow-id wf_azure_001 \
-  --config configs/orchestrator.yaml \
-  --runs-dir runs
-```
-
-Set `training_runner: azure-ml`, `evaluation_runner: azure-ml`, `registry_backend: azure_ml`,
-and `deployment_backend: azure_ml` in `configs/orchestrator.yaml`. The `azure_model_name` and
-`azure_model_version` are auto-chained from the `model_registry` step into `deployment` when
-using `azure_ml` for both — no need to set them twice.
-
-**Azure ML job scripts** (`azure_jobs/`) are self-contained (no `agentic_mlops` import) since
-only that directory is uploaded as the job's code snapshot:
-- `train_yolo.py` — Ultralytics training; outputs `best.pt`, `last.pt`, `results.csv`
-- `eval_yolo.py` — Ultralytics evaluation; outputs `metrics.json` + confusion-matrix/PR-curve plots
-- `score.py` — Online Endpoint scoring script
-
-**Optional combined pipeline job** (`azure-ml-pipeline` runner): submits a 2-step
-`PipelineJob` where the eval step receives `best.pt` directly from the training step's
-data flow — no intermediate download/re-upload between train and eval.
+- Set `job.training_device: cuda` for a deliberately approved GPU run. The worker checks
+  the actual accelerator and refuses a CPU fallback. `cpu` remains the default.
+- Use `evaluation_compute_name` to keep CPU evaluation off a GPU pool. Leave Azure Blob
+  state disabled for the first pilot. Azure ML stores named job outputs in its datastore;
+  `storage.enabled` separately mirrors local step outputs to Blob.
+- Use the [serving runbook](docs/azure-serving.md) only after verifying training outputs.
+  Azure serving requires an exact registry version, its approved weights hash and a golden
+  inference probe. The dashboard training queue and Model Hub are still local.
 
 ---
 
@@ -624,7 +609,7 @@ pytest tests/integration -m azure_integration \
 **`ci.yml`** — triggered on every push and PR:
 - Lint with `ruff check` and `ruff format --check`
 - Unit test matrix on Python 3.11 and 3.12
-- Azure smoke gate (read-only workspace connectivity check, gated behind a secret)
+- Offline Azure SDK contract and adapter tests (network disabled; no cloud credentials)
 
 **`mlops-deploy.yml`** — verifies an exact staging bundle on a clean runner.
 Only a `release_ready` event with verifiable evidence can dispatch it; ordinary

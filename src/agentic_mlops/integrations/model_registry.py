@@ -16,6 +16,7 @@ import shutil
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
 from agentic_mlops.contracts.model_registry import (
@@ -494,8 +495,15 @@ class AzureMLModelRegistryClient(ModelRegistryClientBase):
     Azure calls made.
     """
 
-    def __init__(self, config: AzureMLConfig, client_factory: Any = None) -> None:
+    def __init__(
+        self,
+        config: AzureMLConfig,
+        client_factory: Any = None,
+        *,
+        expected_weights_sha256: str | None = None,
+    ) -> None:
         self._config = config
+        self._expected_weights_sha256 = expected_weights_sha256
         if client_factory is None:
             from agentic_mlops.integrations.azure_ml_client import (  # noqa: PLC0415
                 DefaultAzureMLClientFactory,
@@ -512,10 +520,51 @@ class AzureMLModelRegistryClient(ModelRegistryClientBase):
     ) -> ModelRegistrationOutput:
         try:
             src_weights = _resolve_best_weights_path(inp)
-            ml_client = self._factory.create(self._config)
-            model_asset = self._build_model_asset(inp, lineage, src_weights)
-            registered = ml_client.models.create_or_update(model_asset)
-            version = int(registered.version)
+            source_sha256 = _sha256(src_weights)
+            approval_path = Path(inp.approval_decision_path)
+            approved_digest = None
+            if approval_path.is_file():
+                approved_digest = json.loads(approval_path.read_text(encoding="utf-8")).get(
+                    "approved_weights_sha256"
+                )
+            for expected in (self._expected_weights_sha256, approved_digest):
+                if expected is not None and expected != source_sha256:
+                    raise ValueError("Azure model weights do not match the approved SHA-256.")
+
+            lineage_payload = json.dumps(
+                lineage.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+            ).encode()
+            identity = hashlib.sha256(source_sha256.encode() + lineage_payload).hexdigest()
+            # Keep the public integer version contract. A collision fails validation
+            # of the full identity instead of replacing an existing Azure asset.
+            version = int(identity[:15], 16) + 1
+            with TemporaryDirectory(prefix="mlops-model-") as tmp:
+                snapshot = Path(tmp) / src_weights.name
+                shutil.copyfile(src_weights, snapshot)
+                if _sha256(snapshot) != source_sha256 or _sha256(src_weights) != source_sha256:
+                    raise ValueError("Azure model weights changed during snapshot creation.")
+                artifacts_dir.mkdir(parents=True, exist_ok=True)
+                models = self._factory.create(self._config).models
+                try:
+                    registered = models.get(name=inp.model_name, version=str(version))
+                except Exception as exc:
+                    # Only a confirmed not-found should trigger registration.
+                    if getattr(exc, "status_code", None) != 404:
+                        raise
+                    model_asset = self._build_model_asset(
+                        inp, lineage, snapshot, str(version), source_sha256, identity
+                    )
+                    registered = models.create_or_update(model_asset)
+                tags = registered.tags or {}
+                if (
+                    registered.name != inp.model_name
+                    or str(registered.version) != str(version)
+                    or tags.get("weights_sha256") != source_sha256
+                    or tags.get("registration_identity_sha256") != identity
+                ):
+                    raise ValueError(
+                        "Azure returned a model with inconsistent version or provenance."
+                    )
             registry_path = getattr(registered, "id", None) or (
                 f"azureml:{inp.model_name}:{version}"
             )
@@ -559,6 +608,9 @@ class AzureMLModelRegistryClient(ModelRegistryClientBase):
                 metadata={
                     "azure_workspace": self._config.workspace_name,
                     "azure_model_id": registry_path,
+                    "azure_model_version": str(version),
+                    "weights_sha256": source_sha256,
+                    "registration_identity_sha256": identity,
                 },
             )
 
@@ -587,7 +639,13 @@ class AzureMLModelRegistryClient(ModelRegistryClientBase):
             )
 
     def _build_model_asset(
-        self, inp: ModelRegistrationInput, lineage: ModelLineage, src_weights: Path
+        self,
+        inp: ModelRegistrationInput,
+        lineage: ModelLineage,
+        src_weights: Path,
+        version: str,
+        weights_sha256: str,
+        identity: str,
     ) -> Any:
         from azure.ai.ml.constants import AssetTypes  # noqa: PLC0415
         from azure.ai.ml.entities import Model  # noqa: PLC0415
@@ -595,9 +653,14 @@ class AzureMLModelRegistryClient(ModelRegistryClientBase):
         return Model(
             path=str(src_weights),
             name=inp.model_name,
+            version=version,
             type=AssetTypes.CUSTOM_MODEL,
             description="YOLO object-detection model registered by agentic-mlops.",
-            tags=_lineage_tags(lineage),
+            tags={
+                **_lineage_tags(lineage),
+                "weights_sha256": weights_sha256,
+                "registration_identity_sha256": identity,
+            },
         )
 
 

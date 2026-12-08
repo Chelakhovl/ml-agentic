@@ -84,6 +84,8 @@ class EvaluationConfig(BaseModel):
 class EvaluationInput(BaseModel):
     dataset_path: str
     data_yaml_path: str
+    dataset_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    data_yaml_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     weights_path: str
     workflow_id: str = "wf_local"
     mode: EvaluationMode = EvaluationMode.LOCAL_DRY_RUN

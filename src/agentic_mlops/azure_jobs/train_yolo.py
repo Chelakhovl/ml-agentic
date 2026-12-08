@@ -23,28 +23,24 @@ import shutil
 import sys
 from pathlib import Path
 
-import yaml
-
-
-def _generate_runtime_data_yaml(dataset_path: str, source_data_yaml: str, output_dir: Path) -> Path:
-    """Generate a data.yaml at output_dir/runtime_data.yaml referencing the Azure mount path."""
-    with open(source_data_yaml, encoding="utf-8") as fh:
-        src = yaml.safe_load(fh) or {}
-
-    runtime = {
-        "path": dataset_path,
-        "train": src.get("train", "images/train"),
-        "val": src.get("val", "images/val"),
-    }
-    if "nc" in src:
-        runtime["nc"] = src["nc"]
-    if "names" in src:
-        runtime["names"] = src["names"]
-
-    runtime_path = output_dir / "runtime_data.yaml"
-    runtime_path.parent.mkdir(parents=True, exist_ok=True)
-    runtime_path.write_text(yaml.dump(runtime, allow_unicode=True), encoding="utf-8")
-    return runtime_path
+if __package__:
+    from .azure_job_runtime import (
+        hash_file,
+        runtime_data_yaml,
+        runtime_device,
+        verify_actual_device,
+        verify_data,
+        write_runtime_receipt,
+    )
+else:
+    from azure_job_runtime import (
+        hash_file,
+        runtime_data_yaml,
+        runtime_device,
+        verify_actual_device,
+        verify_data,
+        write_runtime_receipt,
+    )
 
 
 def main() -> None:
@@ -57,34 +53,54 @@ def main() -> None:
     parser.add_argument("--batch", type=int, default=4)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--patience", type=int, default=20)
+    parser.add_argument("--optimizer", default="auto")
+    parser.add_argument("--dataset-sha256")
+    parser.add_argument("--data-yaml-sha256")
+    parser.add_argument("--weights-sha256")
     parser.add_argument("--output-dir", required=True)
     args = parser.parse_args()
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    runtime_yaml = _generate_runtime_data_yaml(args.dataset_path, args.data_yaml, output_dir)
+    verified = verify_data(
+        args.dataset_path, args.data_yaml, args.dataset_sha256, args.data_yaml_sha256
+    )
+    runtime_yaml = runtime_data_yaml(args.dataset_path, args.data_yaml, output_dir)
+    selected_device = runtime_device(args.device)
 
     try:
         from ultralytics import YOLO, settings  # noqa: PLC0415
 
         settings.update({"mlflow": False})
 
+        if args.weights_sha256 and hash_file(Path(args.model)) != args.weights_sha256:
+            raise ValueError("Training seed differs from submitted checkpoint.")
         model = YOLO(args.model)
+
+        def check_trainer(trainer) -> None:
+            verify_actual_device(args.device, trainer.device)
+
+        model.add_callback("on_train_start", check_trainer)
         model.train(
             data=str(runtime_yaml),
             epochs=args.epochs,
             imgsz=args.imgsz,
             batch=args.batch,
-            device=args.device,
+            device=selected_device,
             patience=args.patience,
+            optimizer=args.optimizer,
             project=str(output_dir),
             name="run",
         )
+        actual_device = verify_actual_device(args.device, model.trainer.device)
         save_dir = Path(model.trainer.save_dir)
     except Exception as exc:
         print(f"ERROR: YOLO training failed: {exc}", file=sys.stderr)
         sys.exit(1)
+
+    if not (save_dir / "weights" / "best.pt").is_file():
+        raise RuntimeError("Training did not produce a best.pt checkpoint.")
 
     for weight_name in ("best.pt", "last.pt"):
         src = save_dir / "weights" / weight_name
@@ -99,6 +115,7 @@ def main() -> None:
     for plot in save_dir.glob("*.png"):
         shutil.copy2(plot, output_dir / plot.name)
 
+    write_runtime_receipt(output_dir, args.device, actual_device, output_dir / "best.pt", verified)
     print(f"Training complete. Artifacts written to {output_dir}")
     sys.exit(0)
 

@@ -23,9 +23,11 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import stat
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
 from agentic_mlops.contracts.dataset_versioning import (
@@ -60,6 +62,20 @@ def hash_dataset(dataset_path: Path) -> str:
         h.update(rel.encode("utf-8"))
         h.update(_sha256_file(f).encode("utf-8"))
     return h.hexdigest()
+
+
+def _snapshot_digest(root: Path) -> str:
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError("Azure dataset source must be a real directory.")
+    paths = list(root.rglob("*"))
+    if any(
+        not (stat.S_ISDIR(mode) or stat.S_ISREG(mode))
+        for mode in (p.lstat().st_mode for p in paths)
+    ):
+        raise ValueError("Azure dataset contains a symlink or special file.")
+    if not any(p.is_file() for p in paths):
+        raise ValueError("Azure dataset is empty.")
+    return hash_dataset(root)
 
 
 class DatasetVersionRegistryClientBase(ABC):
@@ -109,7 +125,7 @@ class LocalDatasetVersionRegistry(DatasetVersionRegistryClientBase):
                 return DatasetVersioningOutput(
                     success=True,
                     message=(
-                        f"Dataset content matches existing version {v} — " "no new version created."
+                        f"Dataset content matches existing version {v} — no new version created."
                     ),
                     status=DatasetVersionStatus.DEDUPLICATED,
                     dataset_name=inp.dataset_name,
@@ -268,16 +284,22 @@ class AzureMLDatasetRegistryClient(DatasetVersionRegistryClientBase):
     its own). See CLI: ``version-dataset --backend azure_ml --azure-config
     configs/azure_ml.yaml``.
 
-    No local content-hash dedup here (unlike the local backend) — Azure ML assigns
-    and owns the version number for a given asset name, same "just register, let
-    the service handle versioning" approach as AzureMLModelRegistryClient.
+    Azure ML assigns the version. Upload only a private snapshot verified against
+    the source digest, and associate the digest with the returned asset version.
 
     Inject a client_factory (e.g. FakeAzureMLClientFactory) for tests — no real
     Azure calls made.
     """
 
-    def __init__(self, config: AzureMLConfig, client_factory: Any = None) -> None:
+    def __init__(
+        self,
+        config: AzureMLConfig,
+        client_factory: Any = None,
+        *,
+        expected_dataset_sha256: str | None = None,
+    ) -> None:
         self._config = config
+        self._expected_dataset_sha256 = expected_dataset_sha256
         if client_factory is None:
             from agentic_mlops.integrations.azure_ml_client import (  # noqa: PLC0415
                 DefaultAzureMLClientFactory,
@@ -295,12 +317,48 @@ class AzureMLDatasetRegistryClient(DatasetVersionRegistryClientBase):
         artifacts_dir: Path,
     ) -> DatasetVersioningOutput:
         try:
-            dataset_path = Path(inp.dataset_path).resolve()
-            content_hash = hash_dataset(dataset_path)
-            ml_client = self._factory.create(self._config)
-
-            data_asset = self._build_data_asset(inp, classes)
-            registered = ml_client.data.create_or_update(data_asset)
+            source = Path(inp.dataset_path)
+            if source.is_symlink():
+                raise ValueError("Azure dataset source must not be a symlink.")
+            dataset_path = source.resolve()
+            content_hash = _snapshot_digest(dataset_path)
+            if self._expected_dataset_sha256 not in (None, content_hash):
+                raise ValueError("Azure dataset does not match the validated SHA-256.")
+            artifacts_dir.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(prefix="mlops-dataset-") as tmp:
+                snapshot = Path(tmp) / "dataset"
+                if snapshot.is_relative_to(dataset_path):
+                    raise ValueError("Azure dataset source contains the snapshot directory.")
+                # Preserve rather than follow links, so any introduced during copying
+                # are rejected before submitting the private snapshot.
+                shutil.copytree(dataset_path, snapshot, symlinks=True)
+                if content_hash != _snapshot_digest(snapshot) or content_hash != _snapshot_digest(
+                    dataset_path
+                ):
+                    raise ValueError("Azure dataset changed during snapshot creation.")
+                ml_client = self._factory.create(self._config)
+                tags = {
+                    "dataset_sha256": content_hash,
+                    "classes": ",".join(classes),
+                    "num_classes": str(len(classes)),
+                }
+                for key, value in (
+                    ("workflow_id", inp.workflow_id),
+                    ("parent_version", inp.parent_version),
+                    ("approved_by", inp.approved_by),
+                    ("validation_status", validation_status),
+                    ("label_qa_status", label_qa_status),
+                ):
+                    if value is not None:
+                        tags[key] = str(value)
+                registered = ml_client.data.create_or_update(
+                    self._build_data_asset(inp, snapshot, tags)
+                )
+                if (
+                    registered.name != inp.dataset_name
+                    or (registered.tags or {}).get("dataset_sha256") != content_hash
+                ):
+                    raise ValueError("Azure returned a dataset asset with inconsistent provenance.")
             version = int(registered.version)
             dataset_version_path = getattr(registered, "id", None) or (
                 f"azureml:{inp.dataset_name}:{version}"
@@ -345,6 +403,8 @@ class AzureMLDatasetRegistryClient(DatasetVersionRegistryClientBase):
                 metadata={
                     "azure_workspace": self._config.workspace_name,
                     "azure_data_asset_id": dataset_version_path,
+                    "azure_data_asset_version": str(version),
+                    "dataset_sha256": content_hash,
                 },
             )
 
@@ -376,16 +436,18 @@ class AzureMLDatasetRegistryClient(DatasetVersionRegistryClientBase):
                 errors=[str(exc)],
             )
 
-    def _build_data_asset(self, inp: DatasetVersioningInput, classes: list[str]) -> Any:
+    def _build_data_asset(
+        self, inp: DatasetVersioningInput, snapshot: Path, tags: dict[str, str]
+    ) -> Any:
         from azure.ai.ml.constants import AssetTypes  # noqa: PLC0415
         from azure.ai.ml.entities import Data  # noqa: PLC0415
 
         return Data(
-            path=str(Path(inp.dataset_path).resolve()),
+            path=str(snapshot),
             name=inp.dataset_name,
             type=AssetTypes.URI_FOLDER,
             description="Structured YOLO dataset registered by agentic-mlops.",
-            tags={"classes": ",".join(classes), "num_classes": str(len(classes))},
+            tags=tags,
         )
 
 

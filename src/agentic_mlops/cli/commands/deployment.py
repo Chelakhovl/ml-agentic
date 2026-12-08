@@ -63,10 +63,20 @@ def deploy_model(
         "--azure-model-name",
         help="Registered Azure ML Model asset name — required for --backend azure_ml",
     ),
-    azure_model_version: int = typer.Option(
+    azure_model_version: str = typer.Option(
         None,
         "--azure-model-version",
         help="Registered Azure ML Model asset version — required for --backend azure_ml",
+    ),
+    expected_weights_sha256: str = typer.Option(
+        None,
+        "--expected-weights-sha256",
+        help="Approved SHA-256 for the exact Azure model",
+    ),
+    azure_probe: str = typer.Option(
+        None,
+        "--azure-probe",
+        help="Trusted golden-image probe JSON for Azure inference",
     ),
     docker_config: str = typer.Option(
         None,
@@ -201,6 +211,8 @@ def deploy_model(
             backend=parsed_backend,
             azure_model_name=azure_model_name,
             azure_model_version=azure_model_version,
+            expected_weights_sha256=expected_weights_sha256,
+            azure_probe_path=azure_probe,
             canary_percentage=canary_percentage,
         )
     )
@@ -231,13 +243,25 @@ def monitor(
     app_insights_workspace_id: str = typer.Option(
         None,
         "--app-insights-workspace-id",
-        help="App Insights Application ID (GUID). Required when --source azure-monitor",
+        help="Linked Log Analytics Workspace ID (GUID), not the App Insights Application ID.",
+    ),
+    app_insights_resource_id: str = typer.Option(
+        None,
+        "--app-insights-resource-id",
+        help="Application Insights component ARM resource ID",
+    ),
+    deployment_name: str = typer.Option(
+        None,
+        "--deployment-name",
+        help="Exact Azure deployment name for telemetry scoping",
     ),
     model_version: str = typer.Option(
-        "", "--model-version", help="Deployed model version, if known"
+        "", "--model-version", help="Exact deployed model version (required for Azure Monitor)"
     ),
     monitoring_window: str = typer.Option(
-        "24h", "--monitoring-window", help="Window ending at the log's latest timestamp: 24h/7d/30m"
+        "24h",
+        "--monitoring-window",
+        help="Window ending at latest local record or now for Azure: 24h/7d/30m",
     ),
     baseline_class_distribution: str = typer.Option(
         None,
@@ -269,7 +293,6 @@ def monitor(
         console.print(f"[red]Invalid --source '{source}'. Use 'local' or 'azure-monitor'.[/red]")
         raise typer.Exit(code=1)
 
-    log_client = None
     if source_norm == "local":
         if not predictions_log:
             console.print("[red]predictions_log argument is required when --source local[/red]")
@@ -278,35 +301,9 @@ def monitor(
             Path(output_dir) if output_dir else Path(predictions_log).parent / "monitoring_out"
         )
     else:
-        if not app_insights_workspace_id:
-            console.print(
-                "[red]--app-insights-workspace-id is required when --source azure-monitor[/red]"
-            )
-            raise typer.Exit(code=1)
-        from agentic_mlops.integrations.appinsights_log_client import (  # noqa: PLC0415
-            ApplicationInsightsLogClient,
-        )
-        from agentic_mlops.tools.monitor import _parse_window  # noqa: PLC0415
-
-        window_seconds = _parse_window(monitoring_window)
-        if window_seconds is None:
-            console.print(
-                f"[red]Invalid --monitoring-window '{monitoring_window}'. "
-                "Expected e.g. '24h', '7d', '30m'.[/red]"
-            )
-            raise typer.Exit(code=1)
-        try:
-            log_client = ApplicationInsightsLogClient(
-                workspace_id=app_insights_workspace_id,
-                endpoint_name=endpoint_name,
-                window_seconds=window_seconds,
-            )
-        except RuntimeError as exc:
-            console.print(f"[red]{exc}[/red]")
-            raise typer.Exit(code=1)
         artifacts_dir = Path(output_dir) if output_dir else Path(".") / "monitoring_out"
 
-    agent = MonitoringAgent(artifacts_dir=artifacts_dir, log_client=log_client)
+    agent = MonitoringAgent(artifacts_dir=artifacts_dir)
     result = agent.run(
         MonitoringInput(
             endpoint_name=endpoint_name,
@@ -314,6 +311,8 @@ def monitor(
             source=source_norm,
             predictions_log_path=predictions_log or "",
             app_insights_workspace_id=app_insights_workspace_id,
+            app_insights_resource_id=app_insights_resource_id,
+            deployment_name=deployment_name,
             monitoring_window=monitoring_window,
             baseline_class_distribution_path=baseline_class_distribution,
             critical_classes=(

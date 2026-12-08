@@ -1,33 +1,49 @@
+# Offline example. Copy to a private file and replace the empty values with
+# EXISTING non-production Azure resources. Do not put credentials here or
+# commit the filled file. See docs/azure-pilot.md before any Azure command.
+# Use a CPU AmlCompute cluster with min_instances=0 and max_instances=1 for
+# the pilot. Those cluster settings are verified outside this job config.
 subscription_id: ""
 resource_group: ""
 workspace_name: ""
 compute_name: ""
-experiment_name: "agentic-mlops-yolo-training"
+# Optional separate CPU cluster for evaluation. Leave blank to reuse compute_name.
+evaluation_compute_name: ""
+experiment_name: "agentic-mlops-azure-pilot"
 
 authentication:
-  credential: default
+  # default | azure_cli | managed_identity
+  credential: azure_cli
+  # managed_identity_client_id: ""  # only for a user-assigned identity
 
 environment:
   mode: registered
-  registered_environment: "azureml:yolo-training-env:1"
+  # Replace with the exact registered version in the pilot workspace.
+  registered_environment: "azureml:yolo-pilot-env:1"
 
 job:
-  timeout_minutes: 120
-  stream_logs: true
+  # This is a job time limit, not a spending limit.
+  timeout_minutes: 20
+  # Use bounded polling instead of a potentially blocking SDK log stream.
+  stream_logs: false
   download_outputs: true
   output_name: model_output
+  training_device: cpu  # cpu or cuda; use cpu for the one-job pilot
   tags:
     system: agentic-mlops
     task: object-detection
 
 data:
   input_mode: ro_mount
+  # Use an existing versioned uri_folder asset for the manually approved smoke.
+  # asset_uri: "azureml:yolo-pilot-small:1"
   asset_uri: null
 
 # 2-step train+eval PipelineJob settings — used by `--training-runner azure-ml-pipeline`.
 pipeline:
   timeout_minutes: 240
-  stream_logs: true
+  # Use bounded polling instead of a potentially blocking SDK log stream.
+  stream_logs: false
   download_outputs: true
   train_output_name: model_output
   eval_output_name: eval_output
@@ -36,12 +52,15 @@ pipeline:
 # Requires: pip install -e ".[azure]"
 storage:
   enabled: false
+  required: false  # requires enabled=true; leave both off for this pilot
   datastore_name: workspaceblobstore  # auto-resolves account/container from workspace
   artifact_prefix: agentic-mlops
   # account_url: https://myaccount.blob.core.windows.net  # explicit override (no MLClient call)
   # container_name: my-artifacts                          # explicit override
 
-# Managed Online Endpoint settings — used by `deploy-model --backend azure_ml`.
+# Managed Online Endpoint settings are not used by the one-job pilot.
+# Deploying an endpoint can incur ongoing charges; this example does not
+# authorize creating an endpoint or routing traffic.
 serving:
   instance_type: Standard_DS2_v2
   instance_count: 1

@@ -191,6 +191,8 @@ class OrchestratorInput(BaseModel):
     # these — see OrchestratorWorkflow._step_deployment).
     azure_model_name: str | None = None
     azure_model_version: int | None = None
+    azure_probe_path: str | None = None
+    azure_canary_percentage: int = Field(default=20, ge=1, le=100)
 
     @field_validator("steps")
     @classmethod

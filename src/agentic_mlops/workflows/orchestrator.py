@@ -51,6 +51,7 @@ Human-in-the-loop gate mapping (spec's H1-H6):
 
 from __future__ import annotations
 
+import os
 import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -92,14 +93,24 @@ from agentic_mlops.contracts.orchestrator import (
     OrchestratorStatus,
     OrchestratorStepResult,
 )
-from agentic_mlops.contracts.training import TrainingConfig, TrainingInput, TrainingMode
+from agentic_mlops.contracts.training import (
+    TrainingConfig,
+    TrainingInput,
+    TrainingMode,
+    training_mode_to_runner,
+)
 from agentic_mlops.contracts.training_approval import (
     TrainingApprovalAction,
     TrainingApprovalInput,
 )
-from agentic_mlops.integrations.artifact_store import ArtifactStore, NoOpArtifactStore
+from agentic_mlops.integrations.artifact_store import (
+    ArtifactStore,
+    AzureBlobArtifactStore,
+    NoOpArtifactStore,
+)
+from agentic_mlops.integrations.azure_ml_client import build_azure_credential
 from agentic_mlops.integrations.azure_ml_online_endpoint import AzureMLOnlineEndpointDeployer
-from agentic_mlops.integrations.dataset_registry import AzureMLDatasetRegistryClient
+from agentic_mlops.integrations.dataset_registry import AzureMLDatasetRegistryClient, hash_dataset
 from agentic_mlops.integrations.mlflow_client import MLflowTrackingClientBase
 from agentic_mlops.integrations.model_registry import (
     AzureMLModelRegistryClient,
@@ -108,8 +119,10 @@ from agentic_mlops.integrations.model_registry import (
 from agentic_mlops.integrations.notification_client import NotificationClientBase
 from agentic_mlops.integrations.workflow_state_store import (
     AzureBlobStateBackend,
+    CorruptedStateError,
+    SchemaVersionError,
     StateBackend,
-    WorkflowLockError,
+    StateBackendError,
     WorkflowStateStore,
 )
 from agentic_mlops.observability.logging import get_logger
@@ -118,7 +131,7 @@ from agentic_mlops.tools.baseline_comparator import BaselineComparator
 from agentic_mlops.tools.baseline_resolver import BaselineResolver
 from agentic_mlops.tools.browser_operating_point import measure_holdout
 from agentic_mlops.tools.browser_training_snapshot import verify_snapshot
-from agentic_mlops.tools.cost_tracker import CostTracker
+from agentic_mlops.tools.cost_tracker import CostTracker, record_tracked_job
 from agentic_mlops.tools.deployer import ModelDeployer
 from agentic_mlops.tools.evaluation_runner import AzureMLEvaluationRunner
 from agentic_mlops.tools.operating_point import assess_operating_point
@@ -193,7 +206,7 @@ class OrchestratorWorkflow:
         self._report_writer = ReportWriter()
         self._mlflow = mlflow_client
         self._mlflow_config = mlflow_config
-        self._artifact_store: ArtifactStore = artifact_store or NoOpArtifactStore()
+        self._artifact_store = artifact_store
         self._notification_client = notification_client
         self._github_actions_client = github_actions_client
         self._cost_tracker = cost_tracker
@@ -247,36 +260,10 @@ class OrchestratorWorkflow:
             except Exception as exc:  # noqa: BLE001
                 self.logger.warning("Auxiliary task failed (non-fatal)", extra={"error": str(exc)})
 
-    def _record_step_cost(
-        self,
-        step: str,
-        inp: OrchestratorInput,
-        azure_config: AzureMLConfig | None,
-        outcome: _StepOutcome,
-    ) -> None:
-        if self._cost_tracker is None:
+    def _record_step_cost(self, step: str, outcome: _StepOutcome) -> None:
+        if self._cost_tracker is None or step not in {"training", "evaluation"}:
             return
-        runner = (
-            inp.training_runner
-            if step == "training"
-            else (inp.evaluation_runner or "fake")
-            if step == "evaluation"
-            else "fake"
-        )
-        # Use cluster name for Azure ML so users can map it in their pricing config.
-        if runner in ("azure-ml", "azure-ml-pipeline") and azure_config is not None:
-            compute_type = azure_config.compute_name
-        elif runner == "local-yolo":
-            compute_type = "local"
-        else:
-            compute_type = runner or "fake"
-        self._cost_tracker.record(
-            step=step,
-            runner=runner or "fake",
-            compute_type=compute_type,
-            started_at=outcome.key_outputs.get("started_at"),
-            completed_at=outcome.key_outputs.get("completed_at"),
-        )
+        record_tracked_job(self._cost_tracker, step, outcome.key_outputs)
 
     def _run_baseline_comparison_if_configured(
         self,
@@ -406,72 +393,91 @@ class OrchestratorWorkflow:
     # -- state-backend factory -------------------------------------------
 
     @staticmethod
-    def _build_state_backend(inp: OrchestratorInput) -> StateBackend | None:
-        """Return a non-default StateBackend when ``inp.state_backend != 'local'``.
-
-        Returns None to let WorkflowStateStore use its LocalStateBackend default.
-        """
+    def _build_state_backend(
+        inp: OrchestratorInput, config: AzureMLConfig | None = None
+    ) -> StateBackend | None:
         if inp.state_backend == "azure_blob":
-            if not inp.state_blob_container:
-                raise ValueError(
-                    "state_backend='azure_blob' requires state_blob_container to be set."
+            if config is None or not inp.state_blob_container:
+                raise ValueError("Azure state needs azure_config_path and state_blob_container.")
+            if config.storage.account_url:
+                return AzureBlobStateBackend(
+                    container_name=inp.state_blob_container,
+                    account_url=config.storage.account_url,
+                    credential=build_azure_credential(config),
                 )
-            if not inp.azure_config_path:
-                raise ValueError("state_backend='azure_blob' requires azure_config_path to be set.")
-            from agentic_mlops.contracts.azure_ml import AzureMLConfig  # noqa: PLC0415
-
-            cfg = AzureMLConfig.from_yaml(inp.azure_config_path)
-            # Derive a connection string from the workspace's default datastore,
-            # or fall back to the AZURE_STORAGE_CONNECTION_STRING env variable.
-            conn_str = getattr(cfg, "storage_connection_string", None) or __import__(
-                "os"
-            ).environ.get("AZURE_STORAGE_CONNECTION_STRING")
+            conn_str = os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
             if not conn_str:
                 raise ValueError(
-                    "state_backend='azure_blob' needs either "
-                    "AzureMLConfig.storage_connection_string or the "
-                    "AZURE_STORAGE_CONNECTION_STRING environment variable."
+                    "Azure state needs storage.account_url with Entra authentication, or "
+                    "AZURE_STORAGE_CONNECTION_STRING."
                 )
             return AzureBlobStateBackend(conn_str, inp.state_blob_container)
         if inp.state_backend not in ("local", ""):
-            raise ValueError(
-                f"Unknown state_backend '{inp.state_backend}'. Valid values: 'local', 'azure_blob'."
-            )
-        return None  # WorkflowStateStore will use LocalStateBackend by default
+            raise ValueError(f"Unknown state_backend '{inp.state_backend}'.")
+        return None
+
+    @staticmethod
+    def _dry_run_cloud_options(inp: OrchestratorInput, steps: list[str]) -> list[str]:
+        checks = (
+            (inp.state_backend == "azure_blob", "state_backend"),
+            (
+                "dataset_versioning" in steps
+                and inp.dataset_registry_backend == DatasetRegistryBackend.AZURE_ML,
+                "dataset_registry_backend",
+            ),
+            (
+                "training" in steps and inp.training_runner in ("azure-ml", "azure-ml-pipeline"),
+                "training_runner",
+            ),
+            ("evaluation" in steps and inp.evaluation_runner == "azure-ml", "evaluation_runner"),
+            (
+                "model_registry" in steps and inp.registry_backend == RegistryBackend.AZURE_ML,
+                "registry_backend",
+            ),
+            (
+                "deployment" in steps
+                and inp.deployment_backend in (DeploymentBackend.AZURE_ML, DeploymentBackend.AKS),
+                "deployment_backend",
+            ),
+        )
+        return [name for enabled, name in checks if enabled]
 
     # -- main entry point ------------------------------------------------
 
     def run(self, inp: OrchestratorInput) -> OrchestratorOutput:
         try:
-            backend = self._build_state_backend(inp)
-        except (ValueError, ImportError) as exc:
-            # Build a minimal store (local) just to write the FAILED state.
-            _tmp_store = WorkflowStateStore(Path(inp.runs_dir), inp.workflow_id)
-            return self._immediate_fail(_tmp_store, inp, str(exc))
-
-        store = WorkflowStateStore(
-            Path(inp.runs_dir),
-            inp.workflow_id,
-            lock_timeout_seconds=inp.lock_timeout_seconds,
-            backend=backend,
-        )
-        output_root = Path(inp.output_dir) if inp.output_dir else store.workflow_dir / "artifacts"
-
-        try:
             steps = self._resolve_steps(inp.steps)
-        except ValueError as exc:
-            return self._immediate_fail(store, inp, str(exc))
-
-        try:
-            _lock = store.acquire_lock(inp.lock_timeout_seconds)
-            _lock.__enter__()
-        except WorkflowLockError as exc:
-            return self._immediate_fail(store, inp, str(exc))
-
-        try:
-            return self._run_locked(store, inp, steps, output_root)
-        finally:
-            _lock.__exit__(None, None, None)
+            if inp.dry_run and (cloud_options := self._dry_run_cloud_options(inp, steps)):
+                raise ValueError(
+                    "Dry run cannot use Azure services. Use local alternatives for: "
+                    + ", ".join(cloud_options)
+                )
+            config = (
+                AzureMLConfig.from_yaml(inp.azure_config_path)
+                if inp.azure_config_path and not inp.dry_run
+                else None
+            )
+            store = WorkflowStateStore(
+                Path(inp.runs_dir),
+                inp.workflow_id,
+                lock_timeout_seconds=inp.lock_timeout_seconds,
+                backend=self._build_state_backend(inp, config),
+            )
+            output_root = (
+                Path(inp.output_dir) if inp.output_dir else store.workflow_dir / "artifacts"
+            )
+            with store.acquire_lock(inp.lock_timeout_seconds):
+                return self._run_locked(store, inp, steps, output_root, config)
+        except (
+            ValueError,
+            ImportError,
+            OSError,
+            StateBackendError,
+            CorruptedStateError,
+            SchemaVersionError,
+        ) as exc:
+            # Refusal, unreadable state, or a lost lock never overwrites durable records.
+            return self._refused(inp, str(exc))
 
     def _run_locked(
         self,
@@ -479,6 +485,7 @@ class OrchestratorWorkflow:
         inp: OrchestratorInput,
         steps: list[str],
         output_root: Path,
+        azure_config: AzureMLConfig | None,
     ) -> OrchestratorOutput:
         if inp.browser_snapshot is not None:
             try:
@@ -507,6 +514,12 @@ class OrchestratorWorkflow:
             )
 
         if existing_state is not None and effective_resume:
+            if existing_state.get("dry_run", inp.dry_run) != inp.dry_run:
+                return self._refused(inp, "Cannot change dry_run when resuming a workflow.")
+            if azure_config is not None and existing_state.get(
+                "azure_config_sha256"
+            ) != evidence_digest(inp.azure_config_path):
+                return self._refused(inp, "Azure configuration changed; start a new workflow ID.")
             state = existing_state
 
             if inp.resume_from_step:
@@ -572,6 +585,9 @@ class OrchestratorWorkflow:
                 "workflow_id": inp.workflow_id,
                 "trigger": inp.trigger,
                 "dry_run": inp.dry_run,
+                "azure_config_sha256": (
+                    evidence_digest(inp.azure_config_path) if azure_config else None
+                ),
                 "steps": list(steps),
                 "completed_steps": [],
                 "step_status": {},
@@ -583,11 +599,13 @@ class OrchestratorWorkflow:
                 "pending_approval_id": None,
                 "started_at": datetime.now(tz=UTC).isoformat(),
             }
-            store.save_state(state)
+            # The state backend can be remote and need not create the local run directory.
+            store.workflow_dir.mkdir(parents=True, exist_ok=True)
             # Persist original input so the web UI can reconstruct it for --resume.
             (store.workflow_dir / "input.json").write_text(
                 inp.model_dump_json(indent=2), encoding="utf-8"
             )
+            store.save_state(state)
             store.append_audit(
                 {"event": "workflow_started", "workflow_id": inp.workflow_id, "steps": list(steps)}
             )
@@ -597,9 +615,13 @@ class OrchestratorWorkflow:
         step_outputs: dict[str, dict] = state.get("step_outputs", {})
         step_status: dict[str, str] = state.get("step_status", {})
         all_artifacts: list[str] = list(state.get("artifacts", []))
-        self._current_mlflow_run_id = self._resolve_mlflow_run(state)
+        self._current_mlflow_run_id = (
+            None if inp.dry_run and inp.azure_config_path else self._resolve_mlflow_run(state)
+        )
 
-        if self._notification_client is not None:
+        if inp.dry_run and inp.azure_config_path:
+            self._notifier = None
+        elif self._notification_client is not None:
             self._notifier = self._notification_client
         elif inp.notifications and inp.notifications.enabled:
             from agentic_mlops.integrations.notification_client import (  # noqa: PLC0415
@@ -624,7 +646,9 @@ class OrchestratorWorkflow:
         else:
             self._notifier = None
 
-        if self._github_actions_client is not None:
+        if inp.dry_run:
+            self._gh_client = None
+        elif self._github_actions_client is not None:
             self._gh_client = self._github_actions_client
         elif inp.github_actions and inp.github_actions.enabled:
             from agentic_mlops.integrations.github_actions_client import (  # noqa: PLC0415
@@ -635,20 +659,26 @@ class OrchestratorWorkflow:
         else:
             self._gh_client = None
 
-        azure_config: AzureMLConfig | None = None
-        if inp.azure_config_path:
+        # Keep a dry run local, including mirror initialization (which may resolve a datastore).
+        artifact_store: ArtifactStore = NoOpArtifactStore()
+        if not inp.dry_run:
             try:
-                azure_config = AzureMLConfig.from_yaml(inp.azure_config_path)
+                if self._artifact_store is not None:
+                    artifact_store = self._artifact_store
+                elif azure_config is not None and azure_config.storage.enabled:
+                    artifact_store = AzureBlobArtifactStore(azure_config)
             except Exception as exc:
-                return self._finish(
-                    store,
-                    state,
-                    step_results,
-                    all_artifacts,
-                    OrchestratorStatus.FAILED,
-                    f"Cannot load azure_config_path: {exc}",
-                    errors=[str(exc)],
-                )
+                if azure_config is not None and azure_config.storage.required:
+                    return self._finish(
+                        store,
+                        state,
+                        step_results,
+                        all_artifacts,
+                        OrchestratorStatus.FAILED,
+                        f"Cannot initialize required Azure artifact storage: {exc}",
+                        errors=[str(exc)],
+                    )
+                self.logger.warning("Optional Azure artifact storage unavailable: %s", exc)
 
         def cancel_at_boundary():
             if self._should_cancel is None or not self._should_cancel():
@@ -681,6 +711,8 @@ class OrchestratorWorkflow:
 
             try:
                 outcome = self._dispatch(step, inp, output_root, step_outputs, azure_config)
+            except StateBackendError:
+                raise
             except Exception as exc:
                 tb = traceback.format_exc(limit=20)
                 store.append_audit(
@@ -700,6 +732,38 @@ class OrchestratorWorkflow:
                     f"{step} raised an exception: {exc}",
                     errors=[str(exc)],
                 )
+
+            step_dir = output_root / step
+            required_upload = bool(
+                not inp.dry_run
+                and (
+                    (azure_config is not None and azure_config.storage.required)
+                    or getattr(artifact_store, "required", False)
+                )
+            )
+            if required_upload:
+                try:
+                    for artifact_step, directory in (
+                        [(step, step_dir), ("evaluation", output_root / "evaluation")]
+                        if outcome.key_outputs.get("pipeline_eval_output_path")
+                        else [(step, step_dir)]
+                    ):
+                        if directory.is_dir() and any(p.is_file() for p in directory.rglob("*")):
+                            uris = artifact_store.upload_directory(
+                                directory, f"{inp.workflow_id}/{artifact_step}"
+                            )
+                            if not uris:
+                                raise RuntimeError(f"No files uploaded for {artifact_step}")
+                            outcome.key_outputs[f"{artifact_step}_blob_uris"] = uris
+                except Exception as exc:
+                    outcome.success = False
+                    outcome.status_label = "FAILED"
+                    outcome.pending_approval = False
+                    outcome.coarse = None
+                    outcome.errors = [
+                        *outcome.errors,
+                        f"Required Azure artifact sync failed: {exc}",
+                    ]
 
             step_results.append(
                 OrchestratorStepResult(
@@ -725,24 +789,17 @@ class OrchestratorWorkflow:
                 }
             )
 
-            # Best-effort blob upload — happens regardless of outcome so partial
-            # artifacts are available for debugging even on failure.
-            # The three uploads are independent I/O; run them in parallel.
-            step_dir = output_root / step
             _wid = inp.workflow_id
-            _wdir = store.workflow_dir
-            _store = self._artifact_store
-            self._run_auxiliary_parallel(
-                [
-                    lambda _d=step_dir, _k=f"{_wid}/{step}": _store.upload_directory(_d, _k),
-                    lambda _f=_wdir / "state.json", _k=f"{_wid}/state.json": _store.upload_file(
-                        _f, _k
-                    ),
-                    lambda _f=_wdir / "audit_log.jsonl", _k=f"{_wid}/audit_log.jsonl": (
-                        _store.upload_file(_f, _k)
-                    ),
-                ]
-            )
+            if not inp.dry_run and not required_upload:
+                # Mirror step outputs only; the selected backend owns state and audit.
+                tasks = [lambda: artifact_store.upload_directory(step_dir, f"{_wid}/{step}")]
+                if outcome.key_outputs.get("pipeline_eval_output_path"):
+                    tasks.append(
+                        lambda: artifact_store.upload_directory(
+                            output_root / "evaluation", f"{_wid}/evaluation"
+                        )
+                    )
+                self._run_auxiliary_parallel(tasks)
 
             if not outcome.success:
                 terminal = (
@@ -797,21 +854,11 @@ class OrchestratorWorkflow:
                 )
             if step == "model_registry":
                 self._run_risk_scoring_if_configured(output_root, step_outputs, all_artifacts)
-            self._record_step_cost(step, inp, azure_config, outcome)
+            self._record_step_cost(step, outcome)
             store.save_state(state)
-            # Notification and final state.json re-upload are independent I/O;
-            # run them in parallel to avoid head-of-line blocking on slow webhooks.
-            _status = outcome.status_label
-            self._run_auxiliary_parallel(
-                [
-                    lambda _s=step, _st=_status: self._notify(
-                        "step_completed",
-                        {"workflow_id": _wid, "step": _s, "status": _st},
-                    ),
-                    lambda _f=_wdir / "state.json", _k=f"{_wid}/state.json": _store.upload_file(
-                        _f, _k
-                    ),
-                ]
+            self._notify(
+                "step_completed",
+                {"workflow_id": _wid, "step": step, "status": outcome.status_label},
             )
 
         cancelled = cancel_at_boundary()
@@ -900,6 +947,48 @@ class OrchestratorWorkflow:
             )
         return inp.dataset_path, inp.data_yaml_path
 
+    @staticmethod
+    def _azure_digest_inputs(dataset_path: str, yaml_path: str) -> dict[str, str]:
+        root = Path(dataset_path)
+        yaml_hash = evidence_digest(yaml_path)
+        if not root.is_dir() or yaml_hash is None:
+            raise ValueError("Azure workflow requires a local dataset and readable data YAML.")
+        return {"dataset_sha256": hash_dataset(root), "data_yaml_sha256": yaml_hash}
+
+    @staticmethod
+    def _needs_azure_data_evidence(inp: OrchestratorInput) -> bool:
+        return not inp.dry_run and (
+            inp.dataset_registry_backend == DatasetRegistryBackend.AZURE_ML
+            or inp.training_runner in ("azure-ml", "azure-ml-pipeline")
+            or inp.evaluation_runner == "azure-ml"
+        )
+
+    def _azure_dataset_config(
+        self, config: AzureMLConfig, step_outputs: dict, dataset_path: str, yaml_path: str
+    ) -> tuple[AzureMLConfig, dict[str, str]]:
+        current = self._azure_digest_inputs(dataset_path, yaml_path)
+        validation = step_outputs.get("dataset_validation") or {}
+        if validation.get("status") not in {"passed", "warning"}:
+            raise ValueError("Run dataset_validation before using Azure compute.")
+        if any(validation.get(key) != digest for key, digest in current.items()):
+            raise ValueError(
+                "Azure inputs do not match dataset_validation; revalidate the dataset."
+            )
+        version = step_outputs.get("dataset_versioning") or {}
+        registered = version.get("azure_data_asset_uri")
+        if registered:
+            if version.get("dataset_sha256") != current["dataset_sha256"]:
+                raise ValueError("The registered Azure asset does not match the validated dataset.")
+            approved_sources = {registered, version.get("dataset_version_path")}
+            if config.data.asset_uri and config.data.asset_uri not in approved_sources:
+                raise ValueError(
+                    "Azure data.asset_uri conflicts with the version registered by this workflow."
+                )
+            config = config.model_copy(
+                update={"data": config.data.model_copy(update={"asset_uri": registered})}
+            )
+        return config, current
+
     # ── Step implementations ─────────────────────────────────────────────────
 
     def _step_data_intake(
@@ -970,6 +1059,11 @@ class OrchestratorWorkflow:
         self, inp: OrchestratorInput, output_root: Path, step_outputs: dict, azure_config
     ) -> _StepOutcome:
         dataset_path, data_yaml_path = self._effective_dataset(step_outputs, inp)
+        fingerprint = (
+            self._azure_digest_inputs(dataset_path, data_yaml_path)
+            if self._needs_azure_data_evidence(inp)
+            else {}
+        )
         agent = DatasetValidationAgent(
             artifacts_dir=output_root / "dataset_validation", **self._mlflow_kwargs()
         )
@@ -980,18 +1074,24 @@ class OrchestratorWorkflow:
                 fail_on_warnings=inp.fail_on_warnings,
             )
         )
+        if fingerprint and fingerprint != self._azure_digest_inputs(dataset_path, data_yaml_path):
+            raise ValueError("Dataset or data YAML changed during validation.")
         return _StepOutcome(
             success=result.success,
             status_label=result.status.upper(),
             errors=result.errors,
             artifacts=result.artifacts,
-            key_outputs={"status": result.status, "report_path": result.report_path},
+            key_outputs={
+                "status": result.status,
+                "report_path": result.report_path,
+                **fingerprint,
+            },
         )
 
     def _step_dataset_versioning(
         self, inp: OrchestratorInput, output_root: Path, step_outputs: dict, azure_config
     ) -> _StepOutcome:
-        dataset_path, _ = self._effective_dataset(step_outputs, inp)
+        dataset_path, data_yaml_path = self._effective_dataset(step_outputs, inp)
         validation = step_outputs.get("dataset_validation")
 
         registry_client = None
@@ -1004,7 +1104,12 @@ class OrchestratorWorkflow:
                         "azure_config_path is required when dataset_registry_backend='azure_ml'."
                     ],
                 )
-            registry_client = AzureMLDatasetRegistryClient(azure_config)
+            _, fingerprint = self._azure_dataset_config(
+                azure_config, step_outputs, dataset_path, data_yaml_path
+            )
+            registry_client = AzureMLDatasetRegistryClient(
+                azure_config, expected_dataset_sha256=fingerprint["dataset_sha256"]
+            )
 
         agent = DatasetVersioningAgent(
             artifacts_dir=output_root / "dataset_versioning",
@@ -1034,6 +1139,14 @@ class OrchestratorWorkflow:
                 "status": str(result.status),
                 "version": result.version,
                 "dataset_version_path": result.dataset_version_path,
+                "dataset_sha256": result.hash,
+                "azure_data_asset_uri": (
+                    f"azureml:{result.dataset_name}:{result.version}"
+                    if inp.dataset_registry_backend == DatasetRegistryBackend.AZURE_ML
+                    and result.success
+                    and result.version is not None
+                    else None
+                ),
             },
             coarse=coarse,
         )
@@ -1098,14 +1211,15 @@ class OrchestratorWorkflow:
             )
         dataset_path, data_yaml_path = self._effective_dataset(step_outputs, inp)
         cfg = TrainingConfig.from_yaml(inp.training_config_path)
-        if inp.training_runner == "local-yolo":
+        if inp.dry_run and inp.training_runner != "local-yolo":
+            cfg.mode = TrainingMode.LOCAL_DRY_RUN
+        elif inp.training_runner == "local-yolo":
             cfg.mode = TrainingMode.LOCAL_TRAIN
         elif inp.training_runner == "azure-ml":
             cfg.mode = TrainingMode.AZURE_TRAIN
-        elif inp.dry_run:
-            cfg.mode = TrainingMode.LOCAL_DRY_RUN
 
         azure_runner = None
+        fingerprint = {}
         if inp.training_runner == "azure-ml":
             if azure_config is None:
                 return _StepOutcome(
@@ -1113,7 +1227,10 @@ class OrchestratorWorkflow:
                     "FAILED",
                     errors=["azure_config_path is required when training_runner='azure-ml'."],
                 )
-            azure_runner = AzureMLTrainingRunner(azure_config)
+            azure_config, fingerprint = self._azure_dataset_config(
+                azure_config, step_outputs, dataset_path, data_yaml_path
+            )
+            azure_runner = AzureMLTrainingRunner(azure_config, should_cancel=self._should_cancel)
 
         if inp.training_runner == "azure-ml-pipeline":
             if azure_config is None:
@@ -1137,6 +1254,7 @@ class OrchestratorWorkflow:
                 data_yaml_path=data_yaml_path,
                 training_config=cfg,
                 dataset_validation_status=validation.get("status") if validation else None,
+                **fingerprint,
             )
         )
         # LOCAL_DRY_RUN doesn't write training_output.json; write it here so
@@ -1155,10 +1273,18 @@ class OrchestratorWorkflow:
             artifacts=result.artifacts,
             key_outputs={
                 "best_weights_path": result.best_weights_path,
+                "weights_sha256": evidence_digest(result.best_weights_path)
+                if result.success
+                else None,
                 "job_status": str(result.job_status),
+                "runner": training_mode_to_runner(result.mode),
+                "compute_type": result.azure_compute_name or "local",
+                "instance_count": 1 if result.azure_compute_name else None,
                 "training_output_path": str(output_json_path),
-                "started_at": result.remote_started_at,
-                "completed_at": result.remote_completed_at,
+                "started_at": None,
+                "completed_at": None,
+                "client_started_at": result.remote_started_at,
+                "client_completed_at": result.remote_completed_at,
             },
         )
 
@@ -1178,6 +1304,9 @@ class OrchestratorWorkflow:
         dataset_path, data_yaml_path = self._effective_dataset(step_outputs, inp)
         validation = step_outputs.get("dataset_validation")
         cfg.mode = TrainingMode.AZURE_PIPELINE
+        azure_config, fingerprint = self._azure_dataset_config(
+            azure_config, step_outputs, dataset_path, data_yaml_path
+        )
 
         train_step_dir = output_root / "training"
         eval_step_dir = output_root / "evaluation"
@@ -1189,6 +1318,7 @@ class OrchestratorWorkflow:
             data_yaml_path=data_yaml_path,
             training_config=cfg,
             dataset_validation_status=validation.get("status") if validation else None,
+            **fingerprint,
         )
         evaluation_inp = _EvalInput(
             dataset_path=dataset_path,
@@ -1197,9 +1327,10 @@ class OrchestratorWorkflow:
             mode=EvaluationMode.AZURE_PIPELINE_EVAL,
             promotion_policy_path=inp.promotion_policy_path,
             evaluation_config_path=inp.evaluation_config_path,
+            **fingerprint,
         )
 
-        pipeline_runner = AzureMLPipelineRunner(azure_config)
+        pipeline_runner = AzureMLPipelineRunner(azure_config, should_cancel=self._should_cancel)
         train_out, eval_out = pipeline_runner.run(
             training_inp, evaluation_inp, train_step_dir, eval_step_dir
         )
@@ -1207,6 +1338,17 @@ class OrchestratorWorkflow:
         # Store eval output path so _step_evaluation can pick it up without submitting a new job
         eval_output_path = str(eval_step_dir / "evaluation_output.json")
         train_out.pipeline_eval_output_path = eval_output_path
+        json_report, md_report = self._report_writer.write_evaluation_report(
+            eval_out, eval_step_dir
+        )
+        eval_out.evaluation_report_path = str(md_report)
+        eval_out.artifacts.extend(
+            str(p) for p in (json_report, md_report) if str(p) not in eval_out.artifacts
+        )
+        Path(eval_output_path).write_text(eval_out.model_dump_json(indent=2), encoding="utf-8")
+        (train_step_dir / "training_output.json").write_text(
+            train_out.model_dump_json(indent=2), encoding="utf-8"
+        )
 
         return _StepOutcome(
             success=train_out.success,
@@ -1215,9 +1357,16 @@ class OrchestratorWorkflow:
             artifacts=train_out.artifacts + eval_out.artifacts,
             key_outputs={
                 "best_weights_path": train_out.best_weights_path,
+                "weights_sha256": evidence_digest(train_out.best_weights_path)
+                if train_out.success
+                else None,
                 "job_status": str(train_out.job_status),
+                "runner": "azure-ml-pipeline",
+                "compute_type": train_out.azure_compute_name or azure_config.compute_name,
                 "training_output_path": str(train_step_dir / "training_output.json"),
                 "pipeline_eval_output_path": eval_output_path,
+                "pipeline_eval_output_sha256": evidence_digest(eval_output_path),
+                "pipeline_eval_report_sha256": evidence_digest(json_report),
             },
         )
 
@@ -1248,14 +1397,37 @@ class OrchestratorWorkflow:
                     "FAILED",
                     errors=[f"pipeline_eval_output_path not found on disk: {pipeline_eval_path}"],
                 )
+            report_path = p.parent / "evaluation_report.json"
+            output_digest = evidence_digest(p)
+            report_digest = evidence_digest(report_path)
+            if (
+                not output_digest
+                or not report_digest
+                or output_digest != training.get("pipeline_eval_output_sha256")
+                or report_digest != training.get("pipeline_eval_report_sha256")
+            ):
+                return _StepOutcome(
+                    False,
+                    "FAILED",
+                    errors=["Azure pipeline evaluation evidence is missing or has changed."],
+                )
             eval_out = _EvalOut.model_validate(_json.loads(p.read_text(encoding="utf-8")))
+            verified = self._verified_azure_evaluation(eval_out, training["best_weights_path"])
             return _StepOutcome(
                 success=eval_out.success,
                 status_label="COMPLETED" if eval_out.success else "FAILED",
                 errors=eval_out.errors,
                 artifacts=eval_out.artifacts,
                 key_outputs={
-                    "report_path": str(Path(pipeline_eval_path).parent / "evaluation_report.json"),
+                    "report_path": str(report_path),
+                    "report_sha256": report_digest if verified else None,
+                    "weights_sha256": verified,
+                    "runner": "azure-ml-pipeline",
+                    "compute_type": (
+                        (azure_config.evaluation_compute_name or azure_config.compute_name)
+                        if azure_config
+                        else None
+                    ),
                     "output_json_path": pipeline_eval_path,
                     "recommendation": (
                         str(eval_out.recommendation) if eval_out.recommendation else None
@@ -1276,6 +1448,7 @@ class OrchestratorWorkflow:
             mode = EvaluationMode.LOCAL_EVAL
 
         azure_runner = None
+        fingerprint = {}
         if inp.evaluation_runner == "azure-ml":
             if azure_config is None:
                 return _StepOutcome(
@@ -1283,8 +1456,16 @@ class OrchestratorWorkflow:
                     "FAILED",
                     errors=["azure_config_path is required when evaluation_runner='azure-ml'."],
                 )
-            azure_runner = AzureMLEvaluationRunner(azure_config)
+            azure_config, fingerprint = self._azure_dataset_config(
+                azure_config, step_outputs, dataset_path, data_yaml_path
+            )
+            azure_runner = AzureMLEvaluationRunner(azure_config, should_cancel=self._should_cancel)
 
+        if mode == EvaluationMode.AZURE_EVAL and (
+            not training.get("weights_sha256")
+            or training["weights_sha256"] != evidence_digest(weights_path)
+        ):
+            raise ValueError("The weights no longer match the completed training step.")
         step_dir = output_root / "evaluation"
         weights_hash = (
             evidence_digest(weights_path)
@@ -1303,6 +1484,7 @@ class OrchestratorWorkflow:
                 training_status=training.get("job_status", "completed"),
                 promotion_policy_path=inp.promotion_policy_path,
                 evaluation_config_path=inp.evaluation_config_path,
+                **fingerprint,
             )
         )
         # Write the full EvaluationOutput so ModelRegistryAgent Gate 3 can read
@@ -1314,21 +1496,42 @@ class OrchestratorWorkflow:
         verified_weights = (
             weights_hash if weights_hash and weights_hash == evidence_digest(weights_path) else None
         )
+        if mode == EvaluationMode.AZURE_EVAL and result.success:
+            verified_weights = self._verified_azure_evaluation(result, weights_path)
         return _StepOutcome(
             success=result.success,
             status_label="COMPLETED" if result.success else "FAILED",
             errors=result.errors,
             artifacts=result.artifacts,
             key_outputs={
+                "runner": result.runner,
+                "compute_type": (
+                    (azure_config.evaluation_compute_name or azure_config.compute_name)
+                    if mode == EvaluationMode.AZURE_EVAL and azure_config
+                    else "local"
+                ),
+                "instance_count": 1 if mode == EvaluationMode.AZURE_EVAL else None,
                 "report_path": str(report_path),
                 "report_sha256": evidence_digest(report_path) if verified_weights else None,
                 "weights_sha256": verified_weights,
                 "output_json_path": str(output_json_path),
                 "recommendation": str(result.recommendation) if result.recommendation else None,
-                "started_at": result.started_at,
-                "completed_at": result.completed_at,
+                "started_at": result.started_at if mode != EvaluationMode.AZURE_EVAL else None,
+                "completed_at": result.completed_at if mode != EvaluationMode.AZURE_EVAL else None,
+                "client_started_at": result.started_at,
+                "client_completed_at": result.completed_at,
             },
         )
+
+    @staticmethod
+    def _verified_azure_evaluation(output: Any, weights_path: str) -> str | None:
+        if not output.success:
+            return None
+        actual = evidence_digest(weights_path)
+        runtime = output.metadata.get("runtime") or {}
+        if not actual or actual != runtime.get("weights_sha256"):
+            raise ValueError("Azure evaluation evidence does not match the current model weights.")
+        return actual
 
     def _step_model_decision(
         self, inp: OrchestratorInput, output_root: Path, step_outputs: dict, azure_config
@@ -1593,7 +1796,24 @@ class OrchestratorWorkflow:
                     "FAILED",
                     errors=["azure_config_path is required when registry_backend='azure_ml'."],
                 )
-            registry_client = AzureMLModelRegistryClient(azure_config)
+            expected = (approval or {}).get("approved_weights_sha256")
+            if (
+                not expected
+                or expected != evaluation.get("weights_sha256")
+                or (approval or {}).get("forced")
+                or not (approval or {}).get("approved")
+            ):
+                return _StepOutcome(
+                    False,
+                    "BLOCKED",
+                    coarse="blocked",
+                    errors=[
+                        "Azure registration needs non-forced approval of the evaluated weights."
+                    ],
+                )
+            registry_client = AzureMLModelRegistryClient(
+                azure_config, expected_weights_sha256=expected
+            )
 
         agent = ModelRegistryAgent(
             artifacts_dir=output_root / "model_registry",
@@ -1637,7 +1857,11 @@ class OrchestratorWorkflow:
                 "model_name": result.model_name,
                 "registry_backend": inp.registry_backend.value,
                 "weights_path": stored_weights,
-                "weights_sha256": evidence_digest(stored_weights),
+                "weights_sha256": (
+                    result.metadata.get("weights_sha256") or evidence_digest(stored_weights)
+                ),
+                "azure_model_id": result.metadata.get("azure_model_id"),
+                "azure_model_version": result.metadata.get("azure_model_version"),
             },
         )
 
@@ -1654,6 +1878,7 @@ class OrchestratorWorkflow:
             return _skip("an upstream step was skipped")
 
         deployer = None
+        azure_digest = None
         if inp.deployment_backend == DeploymentBackend.AZURE_ML:
             if azure_config is None:
                 return _StepOutcome(
@@ -1661,25 +1886,32 @@ class OrchestratorWorkflow:
                     "FAILED",
                     errors=["azure_config_path is required when deployment_backend='azure_ml'."],
                 )
-            azure_model_name = inp.azure_model_name
-            azure_model_version = inp.azure_model_version
+            registration = registry or {}
+            azure_model_name = registration.get("model_name")
+            azure_model_version = registration.get("azure_model_version")
+            azure_digest = registration.get("weights_sha256")
             if (
-                not azure_model_name
-                and registry
-                and registry.get("registry_path")
-                and inp.registry_backend == RegistryBackend.AZURE_ML
+                registration.get("registry_backend") != RegistryBackend.AZURE_ML.value
+                or not registration.get("azure_model_id")
+                or not azure_model_name
+                or azure_model_version is None
+                or not azure_digest
+                or azure_digest != (approval or {}).get("approved_weights_sha256")
+                or (approval or {}).get("forced")
+                or not inp.azure_probe_path
+                or (inp.azure_model_name and inp.azure_model_name != azure_model_name)
+                or (
+                    inp.azure_model_version is not None
+                    and str(inp.azure_model_version) != str(azure_model_version)
+                )
             ):
-                # Chain straight from a prior azure_ml model_registry step.
-                azure_model_name = inp.model_name
-                azure_model_version = registry.get("version")
-            if not azure_model_name or azure_model_version is None:
                 return _StepOutcome(
                     False,
-                    "FAILED",
+                    "BLOCKED",
+                    coarse="blocked",
                     errors=[
-                        "azure_model_name and azure_model_version are required for "
-                        "deployment_backend='azure_ml' (set them directly, or include "
-                        "model_registry with registry_backend='azure_ml' first)."
+                        "Azure workflow deployment needs the approved Azure registry version, "
+                        "matching weights SHA-256 and a trusted azure_probe_path."
                     ],
                 )
             deployer = ModelDeployer(azure_deployer=AzureMLOnlineEndpointDeployer(azure_config))
@@ -1719,6 +1951,13 @@ class OrchestratorWorkflow:
                 rollback_plan=inp.rollback_plan,
                 azure_model_name=azure_model_name,
                 azure_model_version=azure_model_version,
+                expected_weights_sha256=azure_digest,
+                azure_probe_path=inp.azure_probe_path,
+                canary_percentage=(
+                    inp.azure_canary_percentage
+                    if inp.deployment_backend == DeploymentBackend.AZURE_ML
+                    else 100
+                ),
             )
         )
         coarse = "blocked" if str(result.status) == "blocked" else None
@@ -1774,22 +2013,25 @@ class OrchestratorWorkflow:
 
     # ── Finalization ──────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _refused(inp: OrchestratorInput, message: str) -> OrchestratorOutput:
+        return OrchestratorOutput(
+            workflow_id=inp.workflow_id,
+            success=False,
+            message=message,
+            status=OrchestratorStatus.FAILED,
+            current_state="FAILED",
+            errors=[message],
+        )
+
     def _immediate_fail(
         self, store: WorkflowStateStore, inp: OrchestratorInput, message: str
     ) -> OrchestratorOutput:
-        state = {
-            "workflow_id": inp.workflow_id,
-            "trigger": inp.trigger,
-            "current_state": "FAILED",
-            "status": OrchestratorStatus.FAILED.value,
-            "completed_steps": [],
-            "step_outputs": {},
-            "artifacts": [],
-        }
-        store.append_audit({"event": "workflow_failed_precheck", "message": message})
-        return self._finish(
-            store, state, [], [], OrchestratorStatus.FAILED, message, errors=[message]
-        )
+        """Return the existing record paths without mutating a refused workflow."""
+        output = self._refused(inp, message)
+        output.state_path = str(store.state_path)
+        output.audit_log_path = str(store.audit_log_path)
+        return output
 
     def _finish(
         self,

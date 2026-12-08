@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_observability_macros.html" import metric, usd %}
+{% from "_observability_macros.html" import metric, money %}
 {% block title %}Costs — MLOps{% endblock %}
 {% block content %}
 {% include "_observability_style.html" %}
@@ -14,13 +14,9 @@
 {% if reports %}
 <section class="card obs-stack" aria-label="Estimated compute costs summary">
   <dl class="obs-grid">
-    {{ metric('Total estimated cost', usd(grand_total)) }}
+    {% for currency, subtotal in known_totals.items() %}{{ metric('Known estimate subtotal', money(subtotal, currency)) }}{% endfor %}
     {{ metric('Tracked runs', reports | length) }}
-    {% if top_run %}{{ metric('Highest run estimate', usd(top_run.get('total_cost_usd'))) }}{% endif %}
   </dl>
-  {% if top_run and top_run.get('workflow_id') %}
-  <p class="obs-note">Highest run estimate: <a href="/workflows/{{ top_run.workflow_id }}" class="table-link mono">{{ top_run.workflow_id }}</a></p>
-  {% endif %}
 </section>
 <section class="card obs-stack" aria-labelledby="per-run-costs">
   <h2 class="obs-title" id="per-run-costs">Cost Per Run</h2>
@@ -28,13 +24,14 @@
 
   {% for r in reports %}
   {% set entries = r.get('entries') or [] %}
-  {% set top_entry = entries | sort(attribute='cost_usd', reverse=true) | first if entries else none %}
+  {% set currency = r.get('currency', 'USD') %}
   <details class="obs-detail">
-    <summary><span class="mono">{{ r.get('workflow_id') or 'Unknown run' }}</span> · {{ usd(r.get('total_cost_usd')) }} · {{ entries | length }} tracked step{{ 's' if entries | length != 1 }}</summary>
+    <summary><span class="mono">{{ r.get('workflow_id') or 'Unknown run' }}</span> · {{ money(r.get('total_cost'), currency) }} · {{ entries | length }} tracked step{{ 's' if entries | length != 1 }}</summary>
     <div class="obs-stack">
       <p class="obs-meta">
         <span>Generated: {{ fmt_dt(r.get('generated_at')) }}</span>
-        {% if top_entry %}<span>Highest step estimate: {{ top_entry.step }} ({{ usd(top_entry.cost_usd) }})</span>{% endif %}
+        {% if r.get('unknown_entries') %}<span>{{ r.unknown_entries }} step(s) with unknown cost</span>{% endif %}
+        {% if r.get('legacy_estimate') %}<span>Legacy estimate</span>{% endif %}
         {% if r.get('workflow_id') %}<a href="/workflows/{{ r.workflow_id }}" class="table-link">Open workflow</a>{% endif %}
       </p>
       {% if entries %}
@@ -42,7 +39,7 @@
         <table>
           <thead><tr>
             <th scope="col">Step</th><th scope="col">Runner</th><th scope="col">Compute</th>
-            <th scope="col" class="obs-number">Duration (min)</th><th scope="col" class="obs-number">Cost (USD)</th>
+            <th scope="col" class="obs-number">Duration (min)</th><th scope="col" class="obs-number">Compute estimate</th>
           </tr></thead>
           <tbody>
           {% for entry in entries %}
@@ -51,7 +48,7 @@
             <td>{{ entry.get('runner') or '—' }}</td><td>{{ entry.get('compute_type') or '—' }}</td>
             {% set duration = entry.get('duration_seconds') %}
             <td class="obs-number">{{ "%.1f" | format(duration / 60) if duration is number else 'Not recorded' }}</td>
-            <td class="obs-number">{{ usd(entry.get('cost_usd')) }}</td>
+            <td class="obs-number">{{ money(entry.get('estimated_cost'), currency) }}{% if entry.get('estimate_reason') %}<br>{{ entry.estimate_reason }}{% endif %}</td>
           </tr>
           {% endfor %}
           </tbody>

@@ -31,8 +31,14 @@ _SKIP_SUFFIXES = {".pyc"}
 # ── Protocol ──────────────────────────────────────────────────────────────────
 
 
+class ArtifactSyncError(RuntimeError):
+    """A required Azure artifact upload did not succeed."""
+
+
 class ArtifactStore:
     """Minimal interface all store implementations satisfy."""
+
+    required = False
 
     def upload_file(self, local_path: Path, blob_key: str) -> str:
         """Upload one file; returns blob URI (empty string on NoOp)."""
@@ -78,8 +84,7 @@ class AzureBlobArtifactStore(ArtifactStore):
 
     Requires ``pip install 'agentic-mlops-yolo[azure]'`` (pulls in azure-storage-blob).
 
-    Auth: DefaultAzureCredential — same as all other Azure integrations in this
-    codebase (``az login`` or service-principal env vars).
+    Uses the same configured credential as the Azure ML client.
 
     Initialisation logic:
       1. If ``config.storage.account_url`` is set → explicit mode: uses that URL +
@@ -87,8 +92,8 @@ class AzureBlobArtifactStore(ArtifactStore):
       2. Otherwise → auto-resolve mode: calls ``ml_client.datastores.get(datastore_name)``
          to read ``.account_name`` / ``.container_name`` from the workspace datastore.
 
-    All uploads are best-effort: a single file failure is logged as a warning and
-    skipped; the workflow is never aborted due to a blob upload error.
+    Uploads are best-effort unless storage.required is configured, in which case
+    any upload failure raises ArtifactSyncError.
     """
 
     def __init__(
@@ -100,15 +105,16 @@ class AzureBlobArtifactStore(ArtifactStore):
             from azure.storage.blob import BlobServiceClient  # noqa: PLC0415
         except ImportError as exc:
             raise RuntimeError(
-                "azure-storage-blob is not installed. "
-                "Run: pip install 'agentic-mlops-yolo[azure]'"
+                "azure-storage-blob is not installed. Run: pip install 'agentic-mlops-yolo[azure]'"
             ) from exc
 
         from agentic_mlops.integrations.azure_ml_client import (  # noqa: PLC0415
             DefaultAzureMLClientFactory,
+            build_azure_credential,
         )
 
         cfg = config.storage
+        self.required = getattr(cfg, "required", False)
         self._prefix = cfg.artifact_prefix.rstrip("/")
 
         if cfg.account_url:
@@ -126,16 +132,9 @@ class AzureBlobArtifactStore(ArtifactStore):
             account_url = f"https://{ds.account_name}.blob.core.windows.net"
             container = cfg.container_name or ds.container_name
 
-        try:
-            from azure.identity import DefaultAzureCredential  # noqa: PLC0415
-
-            credential = DefaultAzureCredential()
-        except ImportError as exc:
-            raise RuntimeError(
-                "azure-identity is not installed. " "Run: pip install 'agentic-mlops-yolo[azure]'"
-            ) from exc
-
-        self._service = BlobServiceClient(account_url=account_url, credential=credential)
+        self._service = BlobServiceClient(
+            account_url=account_url, credential=build_azure_credential(config)
+        )
         self._container = container
         self._account_url = account_url.rstrip("/")
 
@@ -144,6 +143,8 @@ class AzureBlobArtifactStore(ArtifactStore):
     def upload_file(self, local_path: Path, blob_key: str) -> str:
         full_key = f"{self._prefix}/{blob_key}" if self._prefix else blob_key
         try:
+            if local_path.is_symlink():
+                raise ValueError("Artifact upload does not follow symbolic links.")
             blob_client = self._service.get_blob_client(container=self._container, blob=full_key)
             with open(local_path, "rb") as fh:
                 blob_client.upload_blob(fh, overwrite=True)
@@ -151,6 +152,10 @@ class AzureBlobArtifactStore(ArtifactStore):
             logger.debug("uploaded artifact %s → %s", local_path, uri)
             return uri
         except Exception as exc:
+            if self.required:
+                raise ArtifactSyncError(
+                    f"Required Azure artifact upload failed: {blob_key}"
+                ) from exc
             logger.warning("blob upload failed for %s: %s", local_path, exc)
             return ""
 

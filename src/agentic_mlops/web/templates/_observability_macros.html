@@ -73,3 +73,9 @@
   </div>
 </div>
 {% endmacro %}
+
+{% macro money(value, currency='USD') -%}
+  {%- if value is number -%}
+    {%- if currency == 'USD' -%}${{ "%.4f" | format(value) }}{%- else -%}{{ "%.4f" | format(value) }} {{ currency }}{%- endif -%}
+  {%- else -%}Unknown{%- endif -%}
+{%- endmacro %}

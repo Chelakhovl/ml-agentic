@@ -51,7 +51,7 @@ import yaml
 from agentic_mlops.contracts.approvals import ApprovalAction
 from agentic_mlops.contracts.azure_ml import AzureMLConfig
 from agentic_mlops.contracts.dataset_versioning import DatasetRegistryBackend
-from agentic_mlops.contracts.deployment import DeploymentBackend, DeploymentOutput, DeploymentStatus
+from agentic_mlops.contracts.deployment import DeploymentBackend, DeploymentOutput
 from agentic_mlops.contracts.model_registry import RegistryBackend
 from agentic_mlops.contracts.orchestrator import (
     DEFAULT_STEPS,
@@ -563,34 +563,23 @@ def test_is_legal_recognizes_training_approval_pause() -> None:
 # ── 30-33. deployment_backend='azure_ml' ────────────────────────────────────────
 
 
-def test_azure_ml_deployment_uses_explicit_model_name_version(tmp_path: Path) -> None:
+def test_azure_ml_deployment_rejects_unreviewed_explicit_asset(tmp_path: Path) -> None:
     wf = OrchestratorWorkflow()
     inp = _base_input(
         tmp_path,
         deployment_backend=DeploymentBackend.AZURE_ML,
         azure_config_path="unused.yaml",
-        azure_model_name="factory-defects-model",
+        azure_model_name="unreviewed-model",
         azure_model_version=5,
+        azure_probe_path="probe.json",
     )
-    fake_output = DeploymentOutput(
-        success=True,
-        message="ok",
-        status=DeploymentStatus.DEPLOYED_TO_STAGING,
-        endpoint_name="yolo-model-staging",
-    )
-    with patch("agentic_mlops.workflows.orchestrator.AzureMLOnlineEndpointDeployer") as MockDep:
-        MockDep.return_value.deploy.return_value = fake_output
+    with patch("agentic_mlops.workflows.orchestrator.AzureMLOnlineEndpointDeployer") as deployer:
         outcome = wf._step_deployment(
-            inp,
-            tmp_path / "artifacts",
-            {"approval": {"approved": True}},
-            _minimal_azure_config(),
+            inp, tmp_path / "artifacts", {"approval": {"approved": True}}, _minimal_azure_config()
         )
-
-    assert outcome.success is True
-    call_input = MockDep.return_value.deploy.call_args[0][0]
-    assert call_input.azure_model_name == "factory-defects-model"
-    assert call_input.azure_model_version == 5
+    assert not outcome.success
+    assert outcome.coarse == "blocked"
+    deployer.assert_not_called()
 
 
 def test_azure_ml_deployment_chains_from_model_registry(tmp_path: Path) -> None:
@@ -601,10 +590,17 @@ def test_azure_ml_deployment_chains_from_model_registry(tmp_path: Path) -> None:
         deployment_backend=DeploymentBackend.AZURE_ML,
         azure_config_path="unused.yaml",
         registry_backend=RegistryBackend.AZURE_ML,
+        azure_probe_path="probe.json",
     )
     step_outputs = {
-        "approval": {"approved": True},
-        "model_registry": {"registry_path": "azureml:chained-model:7", "version": 7},
+        "approval": {"approved": True, "approved_weights_sha256": "4" * 64},
+        "model_registry": {
+            "registry_backend": "azure_ml",
+            "model_name": "chained-model",
+            "azure_model_id": "azureml:chained-model:7",
+            "azure_model_version": "7",
+            "weights_sha256": "4" * 64,
+        },
     }
     fake_output = DeploymentOutput(success=True, message="ok")
     with patch("agentic_mlops.workflows.orchestrator.AzureMLOnlineEndpointDeployer") as MockDep:
@@ -616,7 +612,9 @@ def test_azure_ml_deployment_chains_from_model_registry(tmp_path: Path) -> None:
     assert outcome.success is True
     call_input = MockDep.return_value.deploy.call_args[0][0]
     assert call_input.azure_model_name == "chained-model"
-    assert call_input.azure_model_version == 7
+    assert str(call_input.azure_model_version) == "7"
+    assert call_input.expected_weights_sha256 == "4" * 64
+    assert call_input.azure_probe_path == "probe.json"
 
 
 def test_azure_ml_deployment_requires_azure_config(tmp_path: Path) -> None:
@@ -643,7 +641,7 @@ def test_azure_ml_deployment_requires_model_name_when_not_chainable(tmp_path: Pa
         inp, tmp_path / "artifacts", {"approval": {"approved": True}}, _minimal_azure_config()
     )
     assert outcome.success is False
-    assert "azure_model_name" in outcome.errors[0]
+    assert "approved Azure registry version" in outcome.errors[0]
 
 
 # ── 34-35. dataset_registry_backend='azure_ml' ──────────────────────────────────
@@ -656,6 +654,8 @@ def test_dataset_registry_azure_ml_registers_via_client(tmp_path: Path) -> None:
         dataset_registry_backend=DatasetRegistryBackend.AZURE_ML,
         azure_config_path="unused.yaml",
     )
+    fingerprint = wf._azure_digest_inputs(inp.dataset_path, inp.data_yaml_path)
+    steps = {"dataset_validation": {"status": "passed", **fingerprint}}
     with patch("agentic_mlops.workflows.orchestrator.AzureMLDatasetRegistryClient") as MockClient:
         from agentic_mlops.contracts.dataset_versioning import (
             DatasetVersioningOutput,
@@ -668,13 +668,17 @@ def test_dataset_registry_azure_ml_registers_via_client(tmp_path: Path) -> None:
             status=DatasetVersionStatus.REGISTERED,
             dataset_name="wf_test",
             version=1,
+            hash=fingerprint["dataset_sha256"],
         )
         outcome = wf._step_dataset_versioning(
-            inp, tmp_path / "artifacts", {}, _minimal_azure_config()
+            inp, tmp_path / "artifacts", steps, _minimal_azure_config()
         )
 
     assert outcome.success is True
-    MockClient.assert_called_once_with(_minimal_azure_config())
+    assert outcome.key_outputs["azure_data_asset_uri"] == "azureml:wf_test:1"
+    MockClient.assert_called_once_with(
+        _minimal_azure_config(), expected_dataset_sha256=fingerprint["dataset_sha256"]
+    )
 
 
 def test_dataset_registry_azure_ml_requires_azure_config(tmp_path: Path) -> None:

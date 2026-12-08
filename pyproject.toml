@@ -41,7 +41,7 @@ mlflow = [
     "mlflow>=2.0",
 ]
 azure = [
-    "azure-ai-ml>=1.12",
+    "azure-ai-ml>=1.35.2",
     "azure-identity>=1.15",
     "azure-storage-blob>=12.20.0",
     "azure-monitor-query>=1.2.0",

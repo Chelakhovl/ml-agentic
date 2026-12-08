@@ -440,33 +440,43 @@ def get_run_diff(runs_dir: Path, wf_id_a: str, wf_id_b: str) -> dict | None:
 
 
 def list_cost_reports(runs_dir: Path) -> list[dict]:
-    """Return one cost_report.json per workflow, newest-first."""
+    """Return one normalized compute estimate per workflow, newest first."""
     runs_dir = Path(runs_dir)
-    results: list[dict] = []
     if not runs_dir.exists():
-        return results
-    for report_file in sorted(runs_dir.glob("*/artifacts/cost_report.json")):
-        try:
-            data = json.loads(report_file.read_text(encoding="utf-8"))
-            data["workflow_id"] = report_file.parts[-3]
-            results.append(data)
-        except (json.JSONDecodeError, OSError, IndexError):
-            continue
-    results.sort(key=lambda r: r.get("generated_at", ""), reverse=True)
-    return results
+        return []
+    reports = (get_cost_report(runs_dir, path.name) for path in runs_dir.iterdir())
+    return sorted(
+        (report for report in reports if report is not None),
+        key=lambda report: report.get("generated_at") or "",
+        reverse=True,
+    )
 
 
 def get_cost_report(runs_dir: Path, workflow_id: str) -> dict | None:
-    """Return the cost_report.json written by CostTracker, or None."""
+    """Prefer CostTracker's cost_summary.json; read older dashboard reports as legacy."""
     if not is_safe_path_id(workflow_id):
         return None
-    path = Path(runs_dir) / workflow_id / "artifacts" / "cost_report.json"
-    if not path.exists():
-        return None
+    artifacts_dir = Path(runs_dir) / workflow_id / "artifacts"
+    path = artifacts_dir / "cost_summary.json"
+    legacy = not path.is_file()
+    if legacy:
+        path = artifacts_dir / "cost_report.json"
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return None
+    if not isinstance(data, dict):
+        return None
+    data["workflow_id"] = workflow_id
+    if legacy:
+        data["currency"] = "USD"
+        # Legacy zero could mean missing evidence; do not represent it as a verified zero.
+        data["total_cost"] = data.get("total_cost_usd") or None
+        data["legacy_estimate"] = True
+        for entry in data.get("entries") or []:
+            if isinstance(entry, dict):
+                entry["estimated_cost"] = entry.get("cost_usd") or None
+    return data
 
 
 def get_baseline_comparison(runs_dir: Path, workflow_id: str) -> dict | None:

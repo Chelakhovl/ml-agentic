@@ -5,7 +5,7 @@ AzureMLTrainingRunner / AzureMLEvaluationRunner:
 
   LocalFileLogClient          — reads a local JSON-Lines predictions log
                                  (the existing default behaviour)
-  ApplicationInsightsLogClient — queries the App Insights `traces` table
+  ApplicationInsightsLogClient — queries the Log Analytics `AppTraces` table
                                  via azure-monitor-query; requires records
                                  to have been emitted by azure_jobs/score.py
   FakeInferenceLogClient       — in-memory test double
@@ -20,26 +20,21 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# KQL emitted by score.py: message="inference_record" + custom_dimensions
-_KQL_TEMPLATE = """\
-traces
-| where message == "inference_record"
-| where customDimensions.endpoint_name == "{endpoint_name}"
-| where timestamp >= ago({window_seconds}s)
-| project
-    log_timestamp = tostring(timestamp),
-    image_id      = tostring(customDimensions.image_id),
-    latency_ms    = todouble(customDimensions.latency_ms),
-    is_error      = tobool(customDimensions.error),
-    detections_json = tostring(customDimensions.detections)
-| order by log_timestamp asc
-"""
+
+class InferenceLogError(RuntimeError):
+    """The telemetry source could not provide trustworthy results."""
+
+
+def _kql_string(value: str) -> str:
+    """Encode an untrusted value as a double-quoted Kusto string literal."""
+    return json.dumps(value, ensure_ascii=False)
 
 
 # ── Base ───────────────────────────────────────────────────────────────────────
@@ -102,27 +97,17 @@ class LocalFileLogClient(InferenceLogClient):
 
 
 class ApplicationInsightsLogClient(InferenceLogClient):
-    """Queries the Application Insights `traces` table for endpoint inference records.
+    """Queries the Log Analytics `AppTraces` table for endpoint inference records.
 
     Records must have been emitted by azure_jobs/score.py (or any scoring script
-    that calls the same opencensus logger with ``message="inference_record"`` and
-    the expected ``custom_dimensions``).
+    that emits an OpenTelemetry log with ``message="inference_record"`` and
+    the expected custom properties).
 
     Auth: DefaultAzureCredential — ``az login`` or service-principal env vars.
 
-    Args:
-        workspace_id:   Application Insights Application ID (the GUID shown in
-                        the portal under Overview → Application ID).  This is
-                        passed as the ``workspace_id`` parameter to
-                        ``LogsQueryClient.query_workspace()``.
-        endpoint_name:  The ``endpoint_name`` value stored in
-                        ``customDimensions`` by score.py.  Used in a KQL WHERE
-                        clause so only records for this endpoint are returned.
-        window_seconds: How far back to query (e.g. 86400 for 24 h).  Baked
-                        into the KQL as ``ago(<N>s)`` so App Insights does the
-                        time-range filtering server-side.
-        credential:     Optional Azure credential.  Defaults to
-                        ``DefaultAzureCredential()``.
+    Query the linked Log Analytics workspace by its Workspace ID, not the
+    Application Insights Application ID. Scope to a component resource and
+    the exact endpoint/deployment/model identity to avoid mixing traffic.
     """
 
     def __init__(
@@ -131,13 +116,30 @@ class ApplicationInsightsLogClient(InferenceLogClient):
         endpoint_name: str,
         window_seconds: int,
         credential: Any | None = None,
+        *,
+        app_insights_resource_id: str,
+        deployment_name: str,
+        model_version: str,
     ) -> None:
+        identifiers = (
+            workspace_id,
+            app_insights_resource_id,
+            endpoint_name,
+            deployment_name,
+            model_version,
+        )
+        if any(not value.strip() for value in identifiers):
+            raise InferenceLogError(
+                "Azure monitoring requires workspace, component, endpoint, deployment "
+                "and model version."
+            )
+        if window_seconds <= 0:
+            raise InferenceLogError("Azure monitoring window must be positive.")
         try:
             from azure.monitor.query import LogsQueryClient  # noqa: PLC0415
         except ImportError as exc:
             raise RuntimeError(
-                "azure-monitor-query is not installed. "
-                "Run: pip install 'agentic-mlops-yolo[azure]'"
+                "azure-monitor-query is not installed. Run: pip install 'agentic-mlops-yolo[azure]'"
             ) from exc
         try:
             from azure.identity import DefaultAzureCredential  # noqa: PLC0415
@@ -145,92 +147,122 @@ class ApplicationInsightsLogClient(InferenceLogClient):
             cred = credential or DefaultAzureCredential()
         except ImportError as exc:
             raise RuntimeError(
-                "azure-identity is not installed. " "Run: pip install 'agentic-mlops-yolo[azure]'"
+                "azure-identity is not installed. Run: pip install 'agentic-mlops-yolo[azure]'"
             ) from exc
 
         self._client = LogsQueryClient(cred)
         self._workspace_id = workspace_id
         self._endpoint_name = endpoint_name
         self._window_seconds = window_seconds
+        self._resource_id = app_insights_resource_id
+        self._deployment_name = deployment_name
+        self._model_version = model_version
 
     def fetch_records(self) -> tuple[list[dict], list[str]]:
         from azure.monitor.query import LogsQueryStatus  # noqa: PLC0415
 
-        kql = _KQL_TEMPLATE.format(
-            endpoint_name=self._endpoint_name.replace("'", "\\'"),
-            window_seconds=self._window_seconds,
-        )
-        warnings: list[str] = []
+        query = f"""
+AppTraces
+| where TimeGenerated >= ago({self._window_seconds}s) and Message == "inference_record"
+| where _ResourceId =~ {_kql_string(self._resource_id)}
+| where tostring(Properties.endpoint_name) == {_kql_string(self._endpoint_name)}
+| where tostring(Properties.deployment_name) == {_kql_string(self._deployment_name)}
+| where tostring(Properties.model_version) == {_kql_string(self._model_version)}
+| project log_timestamp = TimeGenerated,
+          image_id = tostring(Properties.image_id),
+          latency_ms = todouble(Properties.latency_ms),
+          is_error = tobool(Properties.error),
+          detections_json = tostring(Properties.detections)
+| order by log_timestamp asc
+"""
         try:
             response = self._client.query_workspace(
                 workspace_id=self._workspace_id,
-                query=kql,
+                query=query,
                 timespan=timedelta(seconds=self._window_seconds),
             )
         except Exception as exc:
-            warnings.append(f"App Insights query failed: {exc}")
-            return [], warnings
+            # Azure exceptions may include request headers or sensitive resource details.
+            status = getattr(exc, "status_code", None)
+            identifier = f"HTTP {status}" if isinstance(status, int) else type(exc).__name__
+            raise InferenceLogError(f"Azure Monitor query failed ({identifier}).") from exc
 
-        if response.status == LogsQueryStatus.FAILURE:
-            err = getattr(response, "partial_error", None) or "unknown error"
-            warnings.append(f"App Insights query returned FAILURE: {err}")
-            return [], warnings
-
-        if response.status == LogsQueryStatus.PARTIAL:
-            warnings.append(
-                "App Insights query returned PARTIAL results — some data may be missing."
+        if response.status != LogsQueryStatus.SUCCESS:
+            status = getattr(response.status, "name", None) or str(response.status)
+            raise InferenceLogError(
+                f"Azure Monitor query returned {status}; incomplete data cannot be evaluated."
             )
-            tables = response.partial_data
-        else:
-            tables = response.tables
 
-        if not tables:
-            return [], warnings
-
-        records = _rows_to_records(tables[0])
-        logger.debug(
-            "Fetched %d inference records from App Insights workspace %s",
-            len(records),
-            self._workspace_id,
-        )
-        return records, warnings
+        records = [record for table in response.tables for record in _rows_to_records(table)]
+        logger.debug("Fetched %d scoped Azure Monitor inference records", len(records))
+        return records, []
 
 
 def _rows_to_records(table: Any) -> list[dict]:
-    """Convert a LogsTable to the standard predictions-log dict format."""
+    """Convert the Azure SDK's string-named table columns to prediction records."""
+    cols = table.columns
+    required = {"log_timestamp", "image_id", "latency_ms", "is_error", "detections_json"}
+    if not required.issubset(cols):
+        raise InferenceLogError("Azure Monitor response is missing expected inference columns.")
+
     records: list[dict] = []
-    col_names = [col.name for col in table.columns]
     for row in table.rows:
-        row_dict = dict(zip(col_names, row))
         try:
-            detections = json.loads(row_dict.get("detections_json") or "[]")
-        except (json.JSONDecodeError, TypeError):
-            detections = []
-        records.append(
-            {
-                "timestamp": row_dict.get("log_timestamp"),
-                "image_id": row_dict.get("image_id") or "unknown",
-                "latency_ms": _safe_float(row_dict.get("latency_ms")),
-                "error": bool(row_dict.get("is_error") or False),
-                "detections": [_normalise_detection(d) for d in detections if isinstance(d, dict)],
-            }
-        )
+            row_dict = dict(zip(cols, row, strict=True))
+            timestamp = row_dict["log_timestamp"]
+            if hasattr(timestamp, "isoformat"):
+                timestamp = timestamp.isoformat()
+            if (
+                not isinstance(timestamp, str)
+                or datetime.fromisoformat(timestamp).utcoffset() is None
+            ):
+                raise ValueError("invalid UTC-aware inference timestamp")
+            latency = _safe_float(row_dict["latency_ms"])
+            is_error = row_dict["is_error"]
+            detections = json.loads(row_dict["detections_json"])
+            if (
+                not row_dict["image_id"]
+                or latency is None
+                or latency < 0
+                or not isinstance(is_error, bool)
+                or not isinstance(detections, list)
+            ):
+                raise ValueError("missing or invalid telemetry field")
+            records.append(
+                {
+                    "timestamp": timestamp,
+                    "image_id": row_dict["image_id"],
+                    "latency_ms": latency,
+                    "error": is_error,
+                    "detections": [_normalise_detection(d) for d in detections],
+                }
+            )
+        except (ValueError, TypeError, KeyError) as exc:
+            raise InferenceLogError(
+                "Azure Monitor returned malformed inference telemetry; metrics cannot be evaluated."
+            ) from exc
     return records
 
 
 def _normalise_detection(d: dict) -> dict:
     """Map score.py's {class_id, confidence} to the monitor's {class, confidence}."""
-    return {
-        "class": str(d.get("class") or d.get("class_id", "unknown")),
-        "confidence": float(d.get("confidence", 0.0)),
-    }
+    if not isinstance(d, dict):
+        raise ValueError("invalid detection")
+    class_id = d.get("class")
+    if class_id is None:
+        class_id = d.get("class_id")
+    confidence = _safe_float(d.get("confidence"))
+    if class_id is None or confidence is None or not 0 <= confidence <= 1:
+        raise ValueError("invalid detection class or confidence")
+    return {"class": str(class_id), "confidence": confidence}
 
 
 def _safe_float(value: Any) -> float | None:
     if value is None:
         return None
     try:
-        return float(value)
+        parsed = float(value)
+        return parsed if isfinite(parsed) else None
     except (TypeError, ValueError):
         return None
 

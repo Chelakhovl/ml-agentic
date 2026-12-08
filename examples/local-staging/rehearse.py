@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -121,10 +122,20 @@ class RepositoryScorer:
             raise RehearsalError("The scorer did not load the verified artifact.")
 
     def predict(self, image: Path) -> list[dict]:
-        response = json.loads(
-            score.run(json.dumps({"image_path": str(image), "image_id": IMAGE, "conf": 0.25}))
+        response = score.run(
+            json.dumps(
+                {
+                    "image_base64": base64.b64encode(image.read_bytes()).decode("ascii"),
+                    "image_id": IMAGE,
+                    "conf": 0.25,
+                }
+            )
         )
-        if response.get("error") or not isinstance(response.get("detections"), list):
+        if (
+            not isinstance(response, dict)
+            or response.get("error")
+            or not isinstance(response.get("detections"), list)
+        ):
             raise RehearsalError("The repository scorer returned a prediction error.")
         return response["detections"]
 

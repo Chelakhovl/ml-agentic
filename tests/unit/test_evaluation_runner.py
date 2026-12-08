@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import sys
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -379,6 +380,18 @@ class _EvalDownloadFactory:
             if write_metrics:
                 (out_dir / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
             (out_dir / "confusion_matrix.png").write_bytes(b"fake_cm")
+            original = Path(download_path).parent.parent / "best.pt"
+            (out_dir / "azure_runtime.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "requested_device": "cpu",
+                        "actual_device": "cpu",
+                        "weights_sha256": sha256(original.read_bytes()).hexdigest(),
+                    }
+                ),
+                encoding="utf-8",
+            )
 
         client.jobs.download = patched_download
         self._clients.append(client)
@@ -496,6 +509,7 @@ class TestAzureMLEvaluationRunner:
 
     def test_stream_logs_true_calls_jobs_stream(self, tmp_path):
         cfg = _minimal_azure_config()
+        cfg.job.stream_logs = True
         factory = _EvalDownloadFactory(job_status="Completed")
         runner = AzureMLEvaluationRunner(cfg, client_factory=factory)
         inp = _make_input(tmp_path, mode=EvaluationMode.AZURE_EVAL)

@@ -19,7 +19,7 @@ Coverage matrix:
    16.  CLI: version-dataset exits 1 on missing dataset_path
    17.  CLI: version-dataset exits 1 when validation report says failed
    18.  AzureMLDatasetRegistryClient registers version 1 via MLClient.data
-   19.  AzureMLDatasetRegistryClient: data asset references the resolved dataset path + tags
+   19.  AzureMLDatasetRegistryClient: data asset references a private verified snapshot + tags
    20.  AzureMLDatasetRegistryClient: no local hash-dedup (registers again unchanged)
    21.  AzureMLDatasetRegistryClient: SDK failure -> failed output, not an exception
    22.  create_dataset_registry_client(LOCAL) returns LocalDatasetVersionRegistry
@@ -505,7 +505,7 @@ class TestAzureMLDatasetRegistryClient:
         assert result.version == 1
         assert "azure-ds" in result.dataset_version_path
 
-    def test_data_asset_references_dataset_path_and_tags(self, tmp_path: Path) -> None:
+    def test_data_asset_references_private_snapshot_and_tags(self, tmp_path: Path) -> None:
         ds = tmp_path / "ds"
         _make_structured_dataset(ds)
         factory = FakeAzureMLClientFactory()
@@ -514,18 +514,79 @@ class TestAzureMLDatasetRegistryClient:
             dataset_path=str(ds), dataset_name="azure-ds", backend=DatasetRegistryBackend.AZURE_ML
         )
 
-        mock_constants, mock_entities = _mock_azure_ml_entities_modules()
-        with patch.dict(
-            sys.modules,
-            {"azure.ai.ml.constants": mock_constants, "azure.ai.ml.entities": mock_entities},
-        ):
-            client.register(inp, ["scratch", "dent"], "passed", None, tmp_path / "out")
+        from agentic_mlops.integrations.dataset_registry import hash_dataset
 
-        fake_client: FakeMLClient = factory.last_client
-        data_obj = fake_client.data.created[0]
+        expected = hash_dataset(ds)
+        mock_constants, mock_entities = _mock_azure_ml_entities_modules()
+        create_client = factory.create
+
+        def create(config):
+            fake_client = create_client(config)
+            register = fake_client.data.create_or_update
+
+            def check_snapshot(asset):
+                assert Path(asset.path) != ds
+                assert hash_dataset(Path(asset.path)) == expected
+                return register(asset)
+
+            fake_client.data.create_or_update = check_snapshot
+            return fake_client
+
+        with (
+            patch.object(factory, "create", side_effect=create),
+            patch.dict(
+                sys.modules,
+                {"azure.ai.ml.constants": mock_constants, "azure.ai.ml.entities": mock_entities},
+            ),
+        ):
+            result = client.register(inp, ["scratch", "dent"], "passed", None, tmp_path / "out")
+
+        assert result.success
+        assert result.hash == result.metadata["dataset_sha256"] == expected
+        data_obj = factory.last_client.data.created[0]
         assert data_obj.name == "azure-ds"
-        assert data_obj.path == str(ds.resolve())
-        assert data_obj.tags == {"classes": "scratch,dent", "num_classes": "2"}
+        assert not Path(data_obj.path).exists()
+        assert data_obj.tags["dataset_sha256"] == expected
+        assert data_obj.tags["classes"] == "scratch,dent"
+        assert data_obj.tags["validation_status"] == "passed"
+
+    def test_does_not_upload_mutated_source(self, tmp_path: Path) -> None:
+        import shutil
+
+        ds = tmp_path / "ds"
+        _make_structured_dataset(ds)
+        factory = FakeAzureMLClientFactory()
+        client = AzureMLDatasetRegistryClient(_minimal_azure_config(), client_factory=factory)
+        inp = DatasetVersioningInput(dataset_path=str(ds), dataset_name="azure-ds")
+        copytree = shutil.copytree
+
+        def mutate(*args, **kwargs):
+            result = copytree(*args, **kwargs)
+            if args[0] == ds:
+                (ds / "data.yaml").write_text("changed")
+            return result
+
+        with patch(
+            "agentic_mlops.integrations.dataset_registry.shutil.copytree", side_effect=mutate
+        ):
+            result = client.register(inp, [], None, None, tmp_path / "out")
+
+        assert not result.success
+        assert "changed" in result.message
+        assert factory.last_client is None
+
+    def test_validated_digest_mismatch_never_creates_client(self, tmp_path: Path) -> None:
+        ds = tmp_path / "ds"
+        _make_structured_dataset(ds)
+        factory = FakeAzureMLClientFactory()
+        client = AzureMLDatasetRegistryClient(
+            _minimal_azure_config(), client_factory=factory, expected_dataset_sha256="0" * 64
+        )
+        inp = DatasetVersioningInput(dataset_path=str(ds), dataset_name="azure-ds")
+        result = client.register(inp, [], None, None, tmp_path / "out")
+        assert not result.success
+        assert "validated SHA-256" in result.message
+        assert factory.last_client is None
 
     def test_no_local_dedup_registers_again_unchanged(self, tmp_path: Path) -> None:
         """Unlike the local backend, registering identical content twice is not
