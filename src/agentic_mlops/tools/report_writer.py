@@ -296,7 +296,8 @@ class ReportWriter:
             ),
             "operating_point_policy": (
                 output.operating_point_policy.model_dump()
-                if output.operating_point_policy else None
+                if output.operating_point_policy
+                else None
             ),
             "message": output.message,
         }
@@ -457,6 +458,9 @@ class ReportWriter:
             "current_state": output.current_state,
             "last_agent": output.last_agent,
             "pending_approval_id": output.pending_approval_id,
+            "release_candidate": output.release_candidate.model_dump()
+            if output.release_candidate
+            else None,
             "steps": [s.model_dump() for s in output.steps],
             "state_path": output.state_path,
             "audit_log_path": output.audit_log_path,
@@ -656,6 +660,16 @@ def _orchestrator_report_md(report: dict[str, Any]) -> str:
             "",
         ]
 
+    if candidate := report.get("release_candidate"):
+        lines += [
+            "## Verified Staging Candidate",
+            "",
+            f"`{candidate['model_name']}` version `{candidate['model_version']}`",
+            f"Weights SHA-256: `{candidate['weights_sha256']}`.",
+            "This does not authorize production.",
+            "",
+        ]
+
     if report["steps"]:
         lines += ["## Steps", "", "| Step | Status | Success |", "|------|--------|---------|"]
         for step in report["steps"]:
@@ -777,7 +791,7 @@ def _model_decision_report_md(report: dict[str, Any]) -> str:
             "",
             "| Metric | Baseline | Candidate | Δ mAP50 |",
             "|--------|----------|-----------|---------|",
-            (f"| mAP@0.5 | {b['map50']:.4f} | {m['map50']:.4f} | " f"{improvement:+.4f} |"),
+            (f"| mAP@0.5 | {b['map50']:.4f} | {m['map50']:.4f} | {improvement:+.4f} |"),
             "",
         ]
 

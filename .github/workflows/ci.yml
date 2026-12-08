@@ -38,7 +38,7 @@ jobs:
         run: pytest tests/unit -v --tb=short --cov=agentic_mlops --cov-report=term-missing:skip-covered --cov-fail-under=80
 
       - name: Test orchestrator approval and workflow outcomes
-        run: pytest tests/integration/test_orchestrator_e2e.py --tb=short
+        run: pytest tests/integration/test_orchestrator_e2e.py tests/integration/test_release_readiness.py --tb=short
 
   # ── End-to-end fake-mode smoke test ─────────────────────────────────────────
   smoke:

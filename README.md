@@ -156,12 +156,16 @@ notifications:
   notify_on: [step_failed, workflow_completed, workflow_failed]
 ```
 
-**GitHub Actions auto-deploy on completion:**
+**Optional GitHub verification of a pinned staging bundle:**
 
 ```yaml
 github_actions:
-  repo: your-org/your-repo
+  owner: your-org
+  repo: your-repo
+  ref: master
   workflow_file: mlops-deploy.yml
+  extra_inputs:
+    bundle_run_id: "123456789"
   # GITHUB_ACTIONS_TOKEN env var (PAT with actions:write)
 ```
 
@@ -628,13 +632,10 @@ pytest tests/integration -m azure_integration \
 - Unit test matrix on Python 3.11 and 3.12
 - Azure smoke gate (read-only workspace connectivity check, gated behind a secret)
 
-**`mlops-deploy.yml`** — `workflow_dispatch` template dispatched automatically by
-`GithubActionsClient` when `OrchestratorWorkflow` reaches `COMPLETED`. Runs
-`agentic-mlops deploy-model` for the promoted model. Accepts `workflow_dispatch` inputs:
-`model_name`, `model_version`, `registry_backend` (`local` | `azure_ml`), and
-`target` (`staging` | `production`). Configure the trigger via `github_actions:` block in
-`configs/orchestrator.yaml`; set `GITHUB_ACTIONS_TOKEN` (PAT with `actions:write`) as an
-environment variable or in `GithubActionsConfig.token`.
+**`mlops-deploy.yml`** — verifies an exact staging bundle on a clean runner.
+Only a `release_ready` event with verifiable evidence can dispatch it; ordinary
+workflow completion cannot. It does not deploy or execute weights. See
+[Release readiness and bundle delivery](docs/release-readiness.md).
 
 **`publish.yml`** — triggered on `v*` tags; publishes to PyPI via OIDC (no long-lived
 token stored in secrets).

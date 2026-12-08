@@ -126,6 +126,14 @@ from agentic_mlops.tools.pipeline_runner import AzureMLPipelineRunner
 from agentic_mlops.tools.report_writer import ReportWriter
 from agentic_mlops.tools.risk_scorer import ModelRiskScorer
 from agentic_mlops.tools.training_runner import AzureMLTrainingRunner
+from agentic_mlops.workflows.release import (
+    build_release_candidate,
+    decision_matches_policy,
+    evidence_digest,
+    evidence_matches,
+    evidence_record,
+    frozen_inputs,
+)
 
 # Steps that can pause the workflow (pending_approval=True) instead of failing,
 # and the fine-grained current_state label / pending_approval_id prefix each uses.
@@ -409,18 +417,15 @@ class OrchestratorWorkflow:
                     "state_backend='azure_blob' requires state_blob_container to be set."
                 )
             if not inp.azure_config_path:
-                raise ValueError(
-                    "state_backend='azure_blob' requires azure_config_path to be set."
-                )
+                raise ValueError("state_backend='azure_blob' requires azure_config_path to be set.")
             from agentic_mlops.contracts.azure_ml import AzureMLConfig  # noqa: PLC0415
 
             cfg = AzureMLConfig.from_yaml(inp.azure_config_path)
             # Derive a connection string from the workspace's default datastore,
             # or fall back to the AZURE_STORAGE_CONNECTION_STRING env variable.
-            conn_str = (
-                getattr(cfg, "storage_connection_string", None)
-                or __import__("os").environ.get("AZURE_STORAGE_CONNECTION_STRING")
-            )
+            conn_str = getattr(cfg, "storage_connection_string", None) or __import__(
+                "os"
+            ).environ.get("AZURE_STORAGE_CONNECTION_STRING")
             if not conn_str:
                 raise ValueError(
                     "state_backend='azure_blob' needs either "
@@ -430,8 +435,7 @@ class OrchestratorWorkflow:
             return AzureBlobStateBackend(conn_str, inp.state_blob_container)
         if inp.state_backend not in ("local", ""):
             raise ValueError(
-                f"Unknown state_backend '{inp.state_backend}'. "
-                "Valid values: 'local', 'azure_blob'."
+                f"Unknown state_backend '{inp.state_backend}'. Valid values: 'local', 'azure_blob'."
             )
         return None  # WorkflowStateStore will use LocalStateBackend by default
 
@@ -567,6 +571,7 @@ class OrchestratorWorkflow:
             state = {
                 "workflow_id": inp.workflow_id,
                 "trigger": inp.trigger,
+                "dry_run": inp.dry_run,
                 "steps": list(steps),
                 "completed_steps": [],
                 "step_status": {},
@@ -652,7 +657,11 @@ class OrchestratorWorkflow:
             state["pending_approval_id"] = None
             store.append_audit({"event": "workflow_cancelled", "workflow_id": inp.workflow_id})
             return self._finish(
-                store, state, step_results, all_artifacts, OrchestratorStatus.CANCELLED,
+                store,
+                state,
+                step_results,
+                all_artifacts,
+                OrchestratorStatus.CANCELLED,
                 "Cancelled at a pipeline step boundary.",
             )
 
@@ -723,13 +732,17 @@ class OrchestratorWorkflow:
             _wid = inp.workflow_id
             _wdir = store.workflow_dir
             _store = self._artifact_store
-            self._run_auxiliary_parallel([
-                lambda _d=step_dir, _k=f"{_wid}/{step}": _store.upload_directory(_d, _k),
-                lambda _f=_wdir / "state.json", _k=f"{_wid}/state.json": _store.upload_file(_f, _k),
-                lambda _f=_wdir / "audit_log.jsonl", _k=f"{_wid}/audit_log.jsonl": (
-                    _store.upload_file(_f, _k)
-                ),
-            ])
+            self._run_auxiliary_parallel(
+                [
+                    lambda _d=step_dir, _k=f"{_wid}/{step}": _store.upload_directory(_d, _k),
+                    lambda _f=_wdir / "state.json", _k=f"{_wid}/state.json": _store.upload_file(
+                        _f, _k
+                    ),
+                    lambda _f=_wdir / "audit_log.jsonl", _k=f"{_wid}/audit_log.jsonl": (
+                        _store.upload_file(_f, _k)
+                    ),
+                ]
+            )
 
             if not outcome.success:
                 terminal = (
@@ -789,13 +802,17 @@ class OrchestratorWorkflow:
             # Notification and final state.json re-upload are independent I/O;
             # run them in parallel to avoid head-of-line blocking on slow webhooks.
             _status = outcome.status_label
-            self._run_auxiliary_parallel([
-                lambda _s=step, _st=_status: self._notify(
-                    "step_completed",
-                    {"workflow_id": _wid, "step": _s, "status": _st},
-                ),
-                lambda _f=_wdir / "state.json", _k=f"{_wid}/state.json": _store.upload_file(_f, _k),
-            ])
+            self._run_auxiliary_parallel(
+                [
+                    lambda _s=step, _st=_status: self._notify(
+                        "step_completed",
+                        {"workflow_id": _wid, "step": _s, "status": _st},
+                    ),
+                    lambda _f=_wdir / "state.json", _k=f"{_wid}/state.json": _store.upload_file(
+                        _f, _k
+                    ),
+                ]
+            )
 
         cancelled = cancel_at_boundary()
         if cancelled is not None:
@@ -808,6 +825,7 @@ class OrchestratorWorkflow:
             all_artifacts,
             OrchestratorStatus.COMPLETED,
             "Workflow completed.",
+            assess_release=not inp.dry_run,
         )
 
     # ── Step resolution ──────────────────────────────────────────────────────
@@ -983,7 +1001,7 @@ class OrchestratorWorkflow:
                     False,
                     "FAILED",
                     errors=[
-                        "azure_config_path is required when " "dataset_registry_backend='azure_ml'."
+                        "azure_config_path is required when dataset_registry_backend='azure_ml'."
                     ],
                 )
             registry_client = AzureMLDatasetRegistryClient(azure_config)
@@ -1268,6 +1286,11 @@ class OrchestratorWorkflow:
             azure_runner = AzureMLEvaluationRunner(azure_config)
 
         step_dir = output_root / "evaluation"
+        weights_hash = (
+            evidence_digest(weights_path)
+            if mode == EvaluationMode.LOCAL_EVAL and not inp.dry_run
+            else None
+        )
         agent = EvaluationAgent(
             artifacts_dir=step_dir, azure_runner=azure_runner, **self._mlflow_kwargs()
         )
@@ -1287,13 +1310,19 @@ class OrchestratorWorkflow:
         # (human-readable subset); this is the machine-readable full record.
         output_json_path = step_dir / "evaluation_output.json"
         output_json_path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
+        report_path = step_dir / "evaluation_report.json"
+        verified_weights = (
+            weights_hash if weights_hash and weights_hash == evidence_digest(weights_path) else None
+        )
         return _StepOutcome(
             success=result.success,
             status_label="COMPLETED" if result.success else "FAILED",
             errors=result.errors,
             artifacts=result.artifacts,
             key_outputs={
-                "report_path": str(step_dir / "evaluation_report.json"),
+                "report_path": str(report_path),
+                "report_sha256": evidence_digest(report_path) if verified_weights else None,
+                "weights_sha256": verified_weights,
                 "output_json_path": str(output_json_path),
                 "recommendation": str(result.recommendation) if result.recommendation else None,
                 "started_at": result.started_at,
@@ -1324,7 +1353,10 @@ class OrchestratorWorkflow:
                 if config.operating_point is None or not weights:
                     reason = "Operating-point policy or candidate model is missing."
                     return _StepOutcome(
-                        False, "BLOCKED", errors=[reason], coarse="blocked",
+                        False,
+                        "BLOCKED",
+                        errors=[reason],
+                        coarse="blocked",
                         key_outputs={"decision": "need_more_data", "reasons": [reason]},
                     )
                 try:
@@ -1339,16 +1371,33 @@ class OrchestratorWorkflow:
                 except (OSError, ValueError, ImportError) as exc:
                     reason = f"Cannot measure operating-point evidence: {exc}"
                     return _StepOutcome(
-                        False, "BLOCKED", errors=[reason], coarse="blocked",
+                        False,
+                        "BLOCKED",
+                        errors=[reason],
+                        coarse="blocked",
                         key_outputs={"decision": "need_more_data", "reasons": [reason]},
                     )
                 evidence_path = output_root / "model_decision" / "operating_point.json"
                 evidence_path.parent.mkdir(parents=True, exist_ok=True)
                 evidence_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
                 operating_report = str(evidence_path)
-        agent = ModelDecisionAgent(
-            artifacts_dir=output_root / "model_decision", **self._mlflow_kwargs()
+        decision_dir = output_root / "model_decision"
+        policy_paths = {
+            "evaluation": evaluation["report_path"],
+            "thresholds": inp.promotion_policy_path,
+            "evaluation_config": inp.evaluation_config_path,
+            "baseline": inp.baseline_report_path or evaluation.get("baseline_report_path"),
+            "operating_point": operating_report,
+        }
+        policy_hashes = frozen_inputs(policy_paths)
+        weights_path = step_outputs.get("training", {}).get("best_weights_path")
+        weights_sha256 = evaluation.get("weights_sha256")
+        valid_candidate = bool(
+            weights_sha256
+            and evidence_matches(evaluation, "report")
+            and weights_sha256 == evidence_digest(weights_path)
         )
+        agent = ModelDecisionAgent(artifacts_dir=decision_dir, **self._mlflow_kwargs())
         result = self._wire_tracer(agent).run_traced(
             ModelDecisionInput(
                 evaluation_report_path=evaluation["report_path"],
@@ -1369,12 +1418,36 @@ class OrchestratorWorkflow:
             key_outputs["operating_point_report_path"] = operating_report
         if result.reasons:
             key_outputs["reasons"] = result.reasons
+        release_evidence = {}
+        if (
+            result.success
+            and result.decision == ModelDecision.PROMOTE
+            and valid_candidate
+            and policy_hashes is not None
+            and policy_hashes == frozen_inputs(policy_paths)
+            and weights_sha256 == evidence_digest(weights_path)
+        ):
+            release_evidence = evidence_record(
+                decision_dir / "release_decision.json",
+                {
+                    "decision": str(result.decision),
+                    "weights_sha256": weights_sha256,
+                    "policy_inputs_sha256": policy_hashes,
+                    "measured_latency_ms": measured_latency,
+                },
+            )
+            key_outputs.update(
+                release_evidence,
+                weights_sha256=weights_sha256,
+                evaluation_sha256=evaluation["report_sha256"],
+            )
         return _StepOutcome(
             success=result.success,
             status_label="COMPLETED" if result.success else "FAILED",
             errors=result.errors,
             artifacts=[
                 *result.artifacts,
+                *([release_evidence["evidence_path"]] if release_evidence else []),
                 *(
                     [operating_report]
                     if operating_report and snapshot and snapshot.holdout_path
@@ -1406,6 +1479,23 @@ class OrchestratorWorkflow:
             )
 
         step_dir = output_root / "approval"
+        weights_path = step_outputs.get("training", {}).get("best_weights_path")
+        weights_sha256 = evaluation.get("weights_sha256")
+        decision = step_outputs.get("model_decision", {})
+        candidate_verified = bool(
+            weights_sha256
+            and evidence_matches(evaluation, "report")
+            and weights_sha256 == evidence_digest(weights_path)
+        )
+        decision_inputs = {
+            "evaluation": evaluation["report_path"],
+            "thresholds": inp.promotion_policy_path,
+            "evaluation_config": inp.evaluation_config_path,
+            "baseline": inp.baseline_report_path or evaluation.get("baseline_report_path"),
+            "operating_point": decision.get("operating_point_report_path")
+            or (inp.operating_point_report_path),
+        }
+        release_decision_verified = decision_matches_policy(decision, decision_inputs)
         agent = HumanApprovalAgent(artifacts_dir=step_dir, **self._mlflow_kwargs())
         result = self._wire_tracer(agent).run_traced(
             ApprovalInput(
@@ -1418,15 +1508,59 @@ class OrchestratorWorkflow:
             )
         )
         approved = result.success and result.action == ApprovalAction.APPROVE_MODEL
+        approval_path = step_dir / "approval_decision.json"
+        bound = bool(
+            approved
+            and result.approver
+            and not inp.force_approve
+            and candidate_verified
+            and evidence_matches(evaluation, "report")
+            and weights_sha256 == evidence_digest(weights_path)
+        )
+        decision_bound = bool(
+            bound
+            and release_decision_verified
+            and decision_matches_policy(decision, decision_inputs)
+        )
+        approval_record = (
+            evidence_record(
+                step_dir / "release_approval.json",
+                {
+                    "action": str(result.action),
+                    "status": str(result.status),
+                    "approver": result.approver,
+                    "timestamp": result.timestamp,
+                    "weights_sha256": weights_sha256,
+                    "evaluation_sha256": evaluation["report_sha256"],
+                    "decision_sha256": decision["evidence_sha256"],
+                },
+            )
+            if decision_bound
+            else {}
+        )
         return _StepOutcome(
             success=result.success,
             status_label=str(result.status).upper() if result.success else "FAILED",
             errors=result.errors,
-            artifacts=result.generated_artifacts,
+            artifacts=[
+                *result.generated_artifacts,
+                *([approval_record["evidence_path"]] if approval_record else []),
+            ],
             key_outputs={
                 "approved": approved,
                 "status": str(result.status),
                 "action": str(result.action) if result.action else None,
+                "approver": result.approver,
+                "forced": inp.force_approve,
+                "decision_path": str(approval_path),
+                "decision_sha256": evidence_digest(approval_path) if bound else None,
+                "approved_weights_sha256": weights_sha256 if bound else None,
+                "approved_report_sha256": evaluation.get("report_sha256") if bound else None,
+                "approved_decision_sha256": decision.get("evidence_sha256")
+                if decision_bound
+                else None,
+                "release_approval_path": approval_record.get("evidence_path"),
+                "release_approval_sha256": approval_record.get("evidence_sha256"),
             },
         )
 
@@ -1442,6 +1576,14 @@ class OrchestratorWorkflow:
         if training.get("skipped") or evaluation.get("skipped"):
             return _skip("an upstream step was skipped")
         approval_dir = output_root / "approval"
+        if approval and (expected := approval.get("approved_weights_sha256")):
+            if expected != evidence_digest(training.get("best_weights_path")):
+                return _StepOutcome(
+                    False,
+                    "BLOCKED",
+                    errors=["Model weights changed after approval."],
+                    coarse="blocked",
+                )
 
         registry_client: ModelRegistryClientBase | None = None
         if inp.registry_backend == RegistryBackend.AZURE_ML:
@@ -1472,6 +1614,18 @@ class OrchestratorWorkflow:
                 backend=inp.registry_backend,
             )
         )
+        stored_weights = (
+            next(
+                (
+                    item.path
+                    for item in result.registration_artifacts
+                    if item.artifact_type == "weights"
+                ),
+                None,
+            )
+            if inp.registry_backend == RegistryBackend.LOCAL
+            else None
+        )
         return _StepOutcome(
             success=result.success,
             status_label=str(result.status).upper(),
@@ -1480,6 +1634,10 @@ class OrchestratorWorkflow:
             key_outputs={
                 "registry_path": result.registry_path,
                 "version": result.version,
+                "model_name": result.model_name,
+                "registry_backend": inp.registry_backend.value,
+                "weights_path": stored_weights,
+                "weights_sha256": evidence_digest(stored_weights),
             },
         )
 
@@ -1643,8 +1801,17 @@ class OrchestratorWorkflow:
         message: str,
         errors: list[str] | None = None,
         pending_approval_id: str | None = None,
+        *,
+        assess_release: bool = False,
     ) -> OrchestratorOutput:
         state["status"] = status.value
+        previous_release = state.get("release_candidate")
+        candidate = (
+            build_release_candidate(state)
+            if (status == OrchestratorStatus.COMPLETED and (assess_release or previous_release))
+            else None
+        )
+        state["release_candidate"] = candidate.model_dump() if candidate else None
         store.save_state(state)
         store.append_audit(
             {
@@ -1663,6 +1830,7 @@ class OrchestratorWorkflow:
             last_agent=state.get("last_agent"),
             steps=step_results,
             pending_approval_id=pending_approval_id,
+            release_candidate=candidate,
             state_path=str(store.state_path),
             audit_log_path=str(store.audit_log_path),
             artifacts=list(artifacts),
@@ -1712,15 +1880,12 @@ class OrchestratorWorkflow:
                 notify_payload["current_state"] = state.get("current_state", "")
             self._notify(wf_event, notify_payload)
 
-        if self._gh_client is not None and status == OrchestratorStatus.COMPLETED:
-            gh_payload: dict[str, Any] = {
-                "workflow_id": state.get("workflow_id", ""),
-                "status": status.value,
-                "step_outputs": state.get("step_outputs", {}),
-            }
-            try:
-                self._gh_client.trigger("workflow_completed", gh_payload)
-            except Exception as exc:  # noqa: BLE001
-                self.logger.warning("GitHub Actions trigger failed: %s", exc)
+        if assess_release and candidate and candidate.model_dump() != previous_release:
+            store.append_audit({"event": "release_ready", **candidate.model_dump()})
+            if self._gh_client is not None:
+                try:
+                    self._gh_client.trigger("release_ready", candidate.model_dump())
+                except Exception as exc:  # noqa: BLE001
+                    self.logger.warning("GitHub Actions trigger failed: %s", exc)
 
         return output

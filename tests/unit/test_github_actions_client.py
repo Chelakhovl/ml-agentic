@@ -15,7 +15,9 @@ from agentic_mlops.integrations.github_actions_client import (
 
 
 def _cfg(**kwargs) -> GithubActionsConfig:
-    defaults = dict(token="ghp_FAKE", owner="myorg", repo="ml-pipeline")
+    defaults = dict(
+        token="ghp_FAKE", owner="myorg", repo="ml-pipeline", extra_inputs={"bundle_run_id": "27"}
+    )
     defaults.update(kwargs)
     return GithubActionsConfig(**defaults)
 
@@ -29,7 +31,15 @@ def _fake_response(status: int = 204) -> MagicMock:
 
 
 def _payload(**kwargs) -> dict:
-    base = {"workflow_id": "wf_001", "status": "completed", "step_outputs": {}}
+    base = {
+        "workflow_id": "wf_001",
+        "model_name": "my-yolo",
+        "model_version": 3,
+        "weights_sha256": "a" * 64,
+        "evaluation_sha256": "b" * 64,
+        "decision_sha256": "c" * 64,
+        "approval_sha256": "d" * 64,
+    }
     base.update(kwargs)
     return base
 
@@ -60,7 +70,7 @@ class TestGithubActionsClient:
     def test_dispatches_on_trigger_on_event(self):
         client = GithubActionsClient(_cfg())
         with patch("urllib.request.urlopen", return_value=_fake_response()) as mock:
-            client.trigger("workflow_completed", _payload())
+            client.trigger("release_ready", _payload())
         assert mock.call_count == 1
 
     def test_skips_unlisted_events(self):
@@ -72,7 +82,7 @@ class TestGithubActionsClient:
     def test_disabled_config_skips(self):
         client = GithubActionsClient(_cfg(enabled=False))
         with patch("urllib.request.urlopen") as mock:
-            client.trigger("workflow_completed", _payload())
+            client.trigger("release_ready", _payload())
         mock.assert_not_called()
 
     def test_missing_token_logs_warning_no_raise(self, caplog, monkeypatch):
@@ -81,14 +91,14 @@ class TestGithubActionsClient:
         import logging
 
         with caplog.at_level(logging.WARNING):
-            client.trigger("workflow_completed", _payload())
+            client.trigger("release_ready", _payload())
         assert "token" in caplog.text.lower()
 
     def test_request_url_and_method(self, monkeypatch):
         monkeypatch.setenv("GITHUB_API_BASE_URL", "https://api.github.test")
         client = GithubActionsClient(_cfg())
         with patch("urllib.request.urlopen", return_value=_fake_response()) as mock:
-            client.trigger("workflow_completed", _payload())
+            client.trigger("release_ready", _payload())
         req = mock.call_args[0][0]
         assert req.full_url == (
             "https://api.github.test/repos/myorg/ml-pipeline"
@@ -100,7 +110,7 @@ class TestGithubActionsClient:
         monkeypatch.setenv("GITHUB_API_BASE_URL", "https://api.github.test")
         client = GithubActionsClient(_cfg(token="ghp_TEST123"))
         with patch("urllib.request.urlopen", return_value=_fake_response()) as mock:
-            client.trigger("workflow_completed", _payload())
+            client.trigger("release_ready", _payload())
         req = mock.call_args[0][0]
         assert req.get_header("Authorization") == "Bearer ghp_TEST123"
         assert req.get_header("Accept") == "application/vnd.github+json"
@@ -108,34 +118,40 @@ class TestGithubActionsClient:
     def test_request_body_contains_inputs(self, monkeypatch):
         monkeypatch.setenv("GITHUB_API_BASE_URL", "https://api.github.test")
         client = GithubActionsClient(_cfg())
-        step_outputs = {
-            "model_registry": {
-                "model_name": "my-yolo",
-                "version": 3,
-                "registry_backend": "azure_ml",
-            }
-        }
         with patch("urllib.request.urlopen", return_value=_fake_response()) as mock:
-            client.trigger(
-                "workflow_completed",
-                _payload(step_outputs=step_outputs),
-            )
+            client.trigger("release_ready", _payload())
         body = json.loads(mock.call_args[0][0].data.decode())
         assert body["ref"] == "main"
         inputs = body["inputs"]
         assert inputs["mlops_workflow_id"] == "wf_001"
         assert inputs["model_name"] == "my-yolo"
         assert inputs["model_version"] == "3"
-        assert inputs["registry_backend"] == "azure_ml"
-        assert inputs["trigger_event"] == "workflow_completed"
+        assert inputs["registry_backend"] == "local"
+        assert inputs["weights_sha256"] == "a" * 64
+        assert inputs["target"] == "staging"
+        assert inputs["bundle_run_id"] == "27"
 
     def test_extra_inputs_forwarded(self, monkeypatch):
         monkeypatch.setenv("GITHUB_API_BASE_URL", "https://api.github.test")
-        client = GithubActionsClient(_cfg(extra_inputs={"environment": "eu-prod"}))
+        client = GithubActionsClient(
+            _cfg(workflow_file="custom.yml", extra_inputs={"region": "eu"})
+        )
         with patch("urllib.request.urlopen", return_value=_fake_response()) as mock:
-            client.trigger("workflow_completed", _payload())
+            client.trigger("release_ready", _payload())
         body = json.loads(mock.call_args[0][0].data.decode())
-        assert body["inputs"]["environment"] == "eu-prod"
+        assert body["inputs"]["region"] == "eu"
+
+    def test_rejects_legacy_event_and_override_and_missing_bundle(self):
+        with patch("urllib.request.urlopen") as mock:
+            GithubActionsClient(_cfg(trigger_on=["workflow_completed"])).trigger(
+                "workflow_completed", _payload()
+            )
+            GithubActionsClient(_cfg(extra_inputs={"target": "production"})).trigger(
+                "release_ready", _payload()
+            )
+            GithubActionsClient(_cfg(extra_inputs={})).trigger("release_ready", _payload())
+            GithubActionsClient(_cfg()).trigger("release_ready", _payload(model_version=0))
+        mock.assert_not_called()
 
     def test_non_204_status_logs_warning(self, caplog, monkeypatch):
         monkeypatch.setenv("GITHUB_API_BASE_URL", "https://api.github.test")
@@ -144,7 +160,7 @@ class TestGithubActionsClient:
 
         with patch("urllib.request.urlopen", return_value=_fake_response(status=422)):
             with caplog.at_level(logging.WARNING):
-                client.trigger("workflow_completed", _payload())
+                client.trigger("release_ready", _payload())
         assert "422" in caplog.text
 
     def test_network_exception_logs_warning_no_raise(self, caplog, monkeypatch):
@@ -154,14 +170,14 @@ class TestGithubActionsClient:
 
         with patch("urllib.request.urlopen", side_effect=Exception("connection refused")):
             with caplog.at_level(logging.WARNING):
-                client.trigger("workflow_completed", _payload())
+                client.trigger("release_ready", _payload())
         assert "connection refused" in caplog.text
 
     def test_custom_ref_used(self, monkeypatch):
         monkeypatch.setenv("GITHUB_API_BASE_URL", "https://api.github.test")
         client = GithubActionsClient(_cfg(ref="v2.0"))
         with patch("urllib.request.urlopen", return_value=_fake_response()) as mock:
-            client.trigger("workflow_completed", _payload())
+            client.trigger("release_ready", _payload())
         body = json.loads(mock.call_args[0][0].data.decode())
         assert body["ref"] == "v2.0"
 
@@ -190,16 +206,14 @@ class TestOrchestratorGithubActionsWiring:
         )
         return orch.run(inp)
 
-    def test_trigger_called_on_completed(self, tmp_path):
+    def test_dry_completion_never_dispatches(self, tmp_path):
         fake = FakeGithubActionsClient()
         result = self._run_dry(tmp_path, fake)
         from agentic_mlops.contracts.orchestrator import OrchestratorStatus
 
         assert result.status == OrchestratorStatus.COMPLETED
-        assert len(fake.calls) == 1
-        event, payload = fake.calls[0]
-        assert event == "workflow_completed"
-        assert payload["workflow_id"] == "wf_gh_test"
+        assert result.release_candidate is None
+        assert not fake.calls
 
     def test_trigger_not_called_on_failed(self, tmp_path):
         from unittest.mock import patch
@@ -222,8 +236,7 @@ class TestOrchestratorGithubActionsWiring:
             orch.run(inp)
         assert len(fake.calls) == 0
 
-    def test_inp_github_actions_builds_client(self, tmp_path, monkeypatch):
-        """When no client is injected, OrchestratorInput.github_actions builds one."""
+    def test_configured_github_actions_does_not_dispatch_dry_run(self, tmp_path, monkeypatch):
         monkeypatch.setenv("GITHUB_API_BASE_URL", "https://api.github.test")
         from agentic_mlops.contracts.github_actions import GithubActionsConfig
         from agentic_mlops.contracts.orchestrator import OrchestratorInput, OrchestratorStatus
@@ -251,9 +264,7 @@ class TestOrchestratorGithubActionsWiring:
         with patch("urllib.request.urlopen", return_value=_fake_response()) as mock:
             result = orch.run(inp)
         assert result.status == OrchestratorStatus.COMPLETED
-        assert mock.call_count == 1
-        req = mock.call_args[0][0]
-        assert "myorg/ml-pipeline" in req.full_url
+        mock.assert_not_called()
 
     def test_no_github_client_no_errors(self, tmp_path):
         """Pipeline completes without errors when no GitHub Actions config."""
