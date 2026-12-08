@@ -5,14 +5,55 @@
   <h1>{{ job.dataset }}</h1>
   <p>{{ job.id }} · <strong>{{ job.status }}</strong></p>
 </div>
+{% if snapshot %}
+<div class="card">
+  <div class="card-title">Dataset version</div>
+  <p>{{ snapshot.dataset_version }} · <code title="{{ snapshot.dataset_sha256 }}">{{ snapshot.dataset_sha256[:16] }}</code></p>
+  {% if snapshot.replay_of %}<p>Replay of <a href="/training/{{ snapshot.replay_of }}">{{ snapshot.replay_of }}</a></p>{% endif %}
+  {% if request.state.training_role | default("operator") == "operator"
+     and snapshot.checkpoint_is_pinned and job.status not in ['queued', 'running', 'pending_approval', 'cancel_requested'] %}
+  <form method="post" action="/training/{{ job.id }}/replay">
+    <input type="hidden" name="replay_id" value="{{ replay_id }}">
+    <button class="btn btn-secondary" type="submit">Replay this version</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
 {% if job.status == 'queued' %}
-<p class="alert alert-info">Waiting for the local training worker. A queued decision also waits here.</p>
+<p class="alert alert-info">Waiting for the local training worker. Queue position: {{ progress.position or "updating" }}.</p>
 {% endif %}
 {% if job.detail %}<p class="alert alert-warning">{{ job.detail }}</p>{% endif %}
+{% if progress.parent %}
+<p>This attempt retries <a href="/training/{{ progress.parent }}">{{ progress.parent }}</a>.</p>
+{% endif %}
+{% if progress.retry %}
+<p>Retry already queued: <a href="/training/{{ progress.retry }}">{{ progress.retry }}</a>.</p>
+{% elif retryable and request.state.training_role | default('operator') == 'operator' %}
+<form method="post" action="/training/{{ job.id }}/retry">
+  <button class="btn btn-secondary" type="submit">Retry as new run</button>
+  <p>Starts from the same submitted settings. A new model requires a new decision.</p>
+</form>
+{% endif %}
+{% if progress.can_cancel and request.state.training_role | default('operator') == 'operator' %}
+<form method="post" action="/training/{{ job.id }}/cancel">
+  <button class="btn btn-secondary" type="submit">Cancel run</button>
+  {% if job.status == "running" %}<p>Stops before the next pipeline step, not mid-step.</p>{% endif %}
+</form>
+{% endif %}
 {% if workflow %}
 <div class="card">
   <div class="card-title">Pipeline progress</div>
   <p>{{ workflow.current_state }} · {{ workflow.completed_steps | length }}/{{ workflow.steps | length }} steps</p>
+  {% if epoch %}
+  <p>Training epochs completed: {{ epoch.epoch }} / {{ epoch.epochs }}
+    <progress aria-label="Completed training epochs" value="{{ epoch.epoch }}" max="{{ epoch.epochs }}"></progress>
+  </p>
+  {% if epoch.metrics is mapping and epoch.metrics %}
+  <p>Latest training validation:
+    {% for label, value in epoch.metrics.items() %}{{ label }}: {{ value }}{% if not loop.last %} · {% endif %}{% endfor %}
+  </p>
+  {% endif %}
+  {% endif %}
   <p><a href="/workflows/{{ job.id }}">Workflow steps and audit log</a></p>
 </div>
 {% endif %}
@@ -28,20 +69,40 @@
   {% endif %}
 </div>
 {% endif %}
+{% if workflow and workflow.get('step_outputs', {}).get('model_decision') %}
+{% set decision = workflow.step_outputs.model_decision %}
+<div class="card">
+  <div class="card-title">Model decision</div>
+  <p>{{ decision.decision }}</p>
+  {% if decision.reasons %}<ul>{% for reason in decision.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}
+</div>
+{% endif %}
 {% if job.status == 'pending_approval' %}
 <div class="card">
   <div class="card-title">Human decision required</div>
   <p>Approval records the decision. It does not deploy the model.</p>
+  {% if request.state.training_role | default('approver') == 'approver' %}
   <form method="post" action="/training/{{ job.id }}/decision">
     <button class="btn btn-primary" name="action" value="approve_model">Approve model</button>
     <button class="btn btn-secondary" name="action" value="reject_model">Reject model</button>
   </form>
+  {% else %}
+  <p>Only an approver can record the decision.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% if progress.actions %}
+<div class="card">
+  <div class="card-title">Operator activity</div>
+  <ul>
+  {% for action in progress.actions %}<li>{{ action.created_at }} · {{ action.actor }} · {{ action.action }}</li>{% endfor %}
+  </ul>
 </div>
 {% endif %}
 <p><a href="/training">Back to local training</a></p>
 {% endblock %}
 {% block scripts %}
-{% if job.status in ['queued', 'running'] %}
+{% if job.status in ['queued', 'running', 'cancel_requested'] %}
 <script>window.setTimeout(() => window.location.reload(), 3000);</script>
 {% endif %}
 {% endblock %}

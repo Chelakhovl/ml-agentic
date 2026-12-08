@@ -4,18 +4,24 @@
 <div class="page-header"><h1>Local training</h1>
   <p>Train and evaluate YOLO with a server-configured profile. No model is deployed.</p>
 </div>
+{% if request.state.training_role | default("operator") == "operator" %}
 <div class="card">
   <form method="post" action="/training">
     <input type="hidden" name="workflow_id" value="{{ workflow_id }}">
     <div class="form-group">
       <label for="profile">Dataset and training profile</label>
       <select id="profile" name="profile" required>
-        {% for name in catalog %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+        {% for name, preset in catalog.items() %}<option value="{{ name }}">
+          {{ name }}{% if preset.dataset_version %} · {{ preset.dataset_version }}{% endif %}
+        </option>{% endfor %}
       </select>
     </div>
     <button class="btn btn-primary" type="submit">Start real training</button>
   </form>
 </div>
+{% else %}
+<p class="muted">Signed in as {{ request.state.actor }} ({{ request.state.training_role }}).</p>
+{% endif %}
 <div class="card">
   <div class="card-title">Recent jobs</div>
   {% for job in jobs %}

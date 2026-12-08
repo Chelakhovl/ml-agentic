@@ -497,6 +497,9 @@ Dashboard features:
 
 ### Local browser training (opt-in pilot)
 
+For a clean CPU demo, a local staging launcher and backup procedure, see the
+[browser training pilot](examples/browser-training/README.md).
+
 On Linux or macOS, install `pip install -e ".[web,vision]"` and install
 Ultralytics (including a PyTorch build for your machine). Prepare a YOLO
 dataset and trusted model/training and promotion-policy YAML files. Define
@@ -526,13 +529,18 @@ step progress, metrics and a link to the audit log. Approval records the
 decision only; this pilot does not register or deploy models.
 
 The dashboard and worker share a local SQLite queue and the run directory.
-Queued work survives a dashboard restart. If the worker stops mid-run, its next
-start marks the job interrupted instead of automatically retraining it.
-The pilot is loopback-only, uses Basic Auth for one trusted operator, and
-expects trusted, stable local datasets and configs. Do not expose it publicly,
-share the runs directory over a network filesystem, or modify browser-managed
-runs from the CLI. Browser uploads, multiple operators, per-epoch progress,
-automatic retry and distributed workers are outside this pilot.
+Queued work survives a dashboard restart. The job view shows status, queue
+position and completed-epoch metrics. Cancellation of active work takes effect
+at the next pipeline boundary; interrupted jobs can be retried as a fresh run
+without reusing approval. Named viewer/operator/approver accounts are optional;
+see the [local staging guide](examples/browser-training/README.md) for setup.
+
+For fixed-threshold operating-point evidence, input hashes and replay, see
+[browser training evidence](docs/browser-training-evidence.md). Use prepared,
+trusted files on one host. Do not expose the loopback pilot publicly, share its
+state directory over a network filesystem, or modify its managed runs via CLI.
+The pilot does not provide browser uploads, automatic retries, distributed
+workers, model registration, or deployment.
 
 ## Annotation / Pseudo-labeling
 

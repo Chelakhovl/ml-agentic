@@ -467,9 +467,11 @@
         <span class="nav-icon">▶</span> Local training
       </a>
       {% endif %}
+      {% if request.state.training_role is undefined %}
       <a href="/workflows/new" class="{{ 'active' if request.url.path == '/workflows/new' else '' }}">
         <span class="nav-icon">＋</span> New Run
       </a>
+      {% endif %}
       <a href="/registry" class="{{ 'active' if request.url.path.startswith('/registry') and request.url.path != '/registry/rank' else '' }}">
         <span class="nav-icon">📦</span> Registry
       </a>

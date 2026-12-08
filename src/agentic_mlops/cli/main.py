@@ -49,6 +49,7 @@ app.command("ingest-hard-samples", cls=OutputCommand)(deployment.ingest_hard_sam
 app.command("run-workflow", cls=OutputCommand)(orchestration.run_workflow)
 app.command("serve")(orchestration.serve)
 app.command("training-worker")(orchestration.training_worker)
+app.command("training-password-hash")(orchestration.training_password_hash)
 app.command("watch")(orchestration.watch_workflow)
 
 # Registry commands

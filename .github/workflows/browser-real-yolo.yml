@@ -1,0 +1,34 @@
+name: Browser training with real YOLO (CPU)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-yolo:
+    name: Manual CPU browser smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RUN_BROWSER_E2E: "1"
+      RUN_REAL_YOLO: "1"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      YOLO_AUTOINSTALL: "false"
+      YOLO_CONFIG_DIR: /tmp/mlops-yolo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install pinned CPU model runner and test browser
+        run: |
+          pip install -e ".[dev,web,vision]" "playwright>=1.49,<2"
+          pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install ultralytics==8.3.228
+          python -m playwright install --with-deps chromium
+      - name: Run real YOLO for the approval and rejection profiles
+        run: pytest tests/browser -k real-yolo --tb=short
