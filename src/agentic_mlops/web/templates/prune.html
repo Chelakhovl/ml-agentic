@@ -8,7 +8,7 @@
 </div>
 
 {% if error %}
-<div class="alert alert-error">{{ error }}</div>
+<div class="alert alert-error" role="alert">{{ error }}</div>
 {% endif %}
 
 <div class="two-col">
@@ -18,13 +18,13 @@
   <div class="card-title">Criteria</div>
   <form method="get" action="/workflows/prune" id="previewForm">
     <div class="form-group">
-      <label>Keep last N runs <span class="hint">(keeps the N newest by started_at)</span></label>
-      <input type="number" name="keep_last" min="0" value="{{ keep_last if keep_last is not none else '' }}" placeholder="e.g. 10">
+      <label for="keep-last">Keep last N runs <span class="hint">(keeps the N newest by started_at)</span></label>
+      <input type="number" name="keep_last" id="keep-last" min="0" value="{{ keep_last if keep_last is not none else '' }}" placeholder="e.g. 10">
     </div>
     <div class="form-group" style="color:var(--muted); font-size:12px; text-align:center; margin:-8px 0">— or —</div>
     <div class="form-group">
-      <label>Delete runs older than N days</label>
-      <input type="number" name="older_than_days" min="1" value="{{ older_than_days if older_than_days is not none else '' }}" placeholder="e.g. 30">
+      <label for="older-than-days">Delete runs older than N days</label>
+      <input type="number" name="older_than_days" id="older-than-days" min="1" value="{{ older_than_days if older_than_days is not none else '' }}" placeholder="e.g. 30">
     </div>
     <button type="submit" class="btn btn-secondary">Preview →</button>
   </form>
@@ -44,7 +44,7 @@
   <div style="margin-bottom:14px">
     <div class="muted" style="font-size:11.5px; margin-bottom:8px; font-weight:600; text-transform:uppercase; letter-spacing:.4px">Will delete ({{ preview.to_delete | length }})</div>
     {% for wf in preview.to_delete %}
-    <div style="display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid #f0f0f2">
+    <div style="display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--border)">
       <span style="color:var(--red); font-size:13px">✕</span>
       <a href="/workflows/{{ wf }}" class="table-link mono" style="font-size:12.5px">{{ wf }}</a>
     </div>
@@ -56,7 +56,7 @@
   <div style="margin-bottom:14px">
     <div class="muted" style="font-size:11.5px; margin-bottom:8px; font-weight:600; text-transform:uppercase; letter-spacing:.4px">Will keep ({{ preview.to_keep | length }})</div>
     {% for wf in preview.to_keep[:8] %}
-    <div style="display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid #f0f0f2">
+    <div style="display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--border)">
       <span style="color:var(--green); font-size:13px">✓</span>
       <a href="/workflows/{{ wf }}" class="table-link mono" style="font-size:12.5px">{{ wf }}</a>
     </div>
@@ -69,7 +69,7 @@
 
   {% if preview.skipped %}
   <div class="muted" style="font-size:11.5px; margin-bottom:12px">
-    ⚠ {{ preview.skipped | length }} run(s) skipped (unreadable state.json — never deleted)
+    {{ preview.skipped | length }} run(s) skipped (unreadable state.json — never deleted)
   </div>
   {% endif %}
 
@@ -77,11 +77,11 @@
   <div class="alert alert-warning" style="margin-bottom:14px">
     <strong>This action is irreversible.</strong> Deleted run directories cannot be recovered.
   </div>
-  <form method="post" action="/workflows/prune">
+  <form method="post" action="/workflows/prune" style="display:flex; gap:.5rem; flex-wrap:wrap">
     {% if preview.keep_last is not none %}<input type="hidden" name="keep_last" value="{{ preview.keep_last }}">{% endif %}
     {% if preview.older_than_days is not none %}<input type="hidden" name="older_than_days" value="{{ preview.older_than_days }}">{% endif %}
     <button type="submit" class="btn btn-danger">Delete {{ preview.to_delete | length }} run(s)</button>
-    <a href="/workflows/prune" class="btn btn-secondary" style="margin-left:8px">Cancel</a>
+    <a href="/workflows/prune" class="btn btn-secondary">Cancel</a>
   </form>
   {% else %}
   <p class="muted" style="font-size:13px">Nothing to delete with these criteria.</p>
@@ -91,7 +91,7 @@
 <div class="card">
   <div class="card-title">Preview</div>
   <div class="empty-state" style="padding:32px 16px">
-    <div class="empty-icon" style="font-size:28px">🔍</div>
+
     <p>Fill in the criteria and click <strong>Preview</strong> to see what would be deleted.</p>
   </div>
 </div>

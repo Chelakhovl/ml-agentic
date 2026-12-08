@@ -13,6 +13,7 @@ from agentic_mlops.web.app import create_app
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _make_app(runs_dir: Path, registry_dir: Path | None = None):
     return create_app(
         runs_dir=str(runs_dir),
@@ -44,35 +45,23 @@ def _write_state(runs_dir: Path, wf_id: str, status: str = "running") -> dict:
 
 class TestDarkModeCSS:
     def test_media_query_in_base_template(self):
-        tpl_path = (
-            Path(__file__).parents[2]
-            / "src/agentic_mlops/web/templates/base.html"
-        )
+        tpl_path = Path(__file__).parents[2] / "src/agentic_mlops/web/templates/base.html"
         content = tpl_path.read_text(encoding="utf-8")
         assert "@media (prefers-color-scheme: dark)" in content
 
     def test_dark_theme_css_vars_defined(self):
-        tpl_path = (
-            Path(__file__).parents[2]
-            / "src/agentic_mlops/web/templates/base.html"
-        )
+        tpl_path = Path(__file__).parents[2] / "src/agentic_mlops/web/templates/base.html"
         content = tpl_path.read_text(encoding="utf-8")
         for var in ("--bg", "--surface", "--text", "--accent"):
             assert var in content
 
     def test_data_theme_dark_selector_present(self):
-        tpl_path = (
-            Path(__file__).parents[2]
-            / "src/agentic_mlops/web/templates/base.html"
-        )
+        tpl_path = Path(__file__).parents[2] / "src/agentic_mlops/web/templates/base.html"
         content = tpl_path.read_text(encoding="utf-8")
         assert '[data-theme="dark"]' in content
 
     def test_not_light_guard_in_media_query(self):
-        tpl_path = (
-            Path(__file__).parents[2]
-            / "src/agentic_mlops/web/templates/base.html"
-        )
+        tpl_path = Path(__file__).parents[2] / "src/agentic_mlops/web/templates/base.html"
         content = tpl_path.read_text(encoding="utf-8")
         # The media query must guard against an explicitly-set light theme
         assert ':root:not([data-theme="light"])' in content
@@ -85,46 +74,33 @@ class TestDarkModeCSS:
 
 class TestMobileLayout:
     def test_viewport_meta_present(self):
-        tpl_path = (
-            Path(__file__).parents[2]
-            / "src/agentic_mlops/web/templates/base.html"
-        )
+        tpl_path = Path(__file__).parents[2] / "src/agentic_mlops/web/templates/base.html"
         content = tpl_path.read_text(encoding="utf-8")
         assert 'name="viewport"' in content
         assert "width=device-width" in content
 
     def test_hamburger_button_present(self):
-        tpl_path = (
-            Path(__file__).parents[2]
-            / "src/agentic_mlops/web/templates/base.html"
-        )
+        tpl_path = Path(__file__).parents[2] / "src/agentic_mlops/web/templates/base.html"
         content = tpl_path.read_text(encoding="utf-8")
         assert "hamburger" in content
 
     def test_sidebar_overlay_present(self):
-        tpl_path = (
-            Path(__file__).parents[2]
-            / "src/agentic_mlops/web/templates/base.html"
-        )
+        tpl_path = Path(__file__).parents[2] / "src/agentic_mlops/web/templates/base.html"
         content = tpl_path.read_text(encoding="utf-8")
         assert "sidebarOverlay" in content
 
     def test_mobile_media_query_hides_sidebar_default(self):
-        tpl_path = (
-            Path(__file__).parents[2]
-            / "src/agentic_mlops/web/templates/base.html"
-        )
+        tpl_path = Path(__file__).parents[2] / "src/agentic_mlops/web/templates/base.html"
         content = tpl_path.read_text(encoding="utf-8")
         assert "@media (max-width: 768px)" in content
 
     def test_toggle_sidebar_js_function_present(self):
-        tpl_path = (
-            Path(__file__).parents[2]
-            / "src/agentic_mlops/web/templates/base.html"
-        )
+        tpl_path = Path(__file__).parents[2] / "src/agentic_mlops/web/templates/base.html"
         content = tpl_path.read_text(encoding="utf-8")
-        assert "toggleSidebar" in content
-        assert "closeSidebar" in content
+        assert "_workbench_script.html" in content
+        script = tpl_path.with_name("_workbench_script.html").read_text(encoding="utf-8")
+        assert "toggleSidebar" in script
+        assert "closeSidebar" in script
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +125,7 @@ class TestSSEEndpoint:
             for raw in resp.iter_lines():
                 if raw.startswith("data:"):
                     try:
-                        events.append(json.loads(raw[len("data:"):].strip()))
+                        events.append(json.loads(raw[len("data:") :].strip()))
                     except json.JSONDecodeError:
                         pass
             return resp.status_code, content_type, events

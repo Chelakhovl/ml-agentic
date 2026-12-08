@@ -1,0 +1,106 @@
+<script>
+  (() => {
+    const root = document.documentElement;
+    const darkToggle = document.getElementById('darkToggle');
+    const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
+    const isDark = () => root.dataset.theme ? root.dataset.theme === 'dark' : colorScheme.matches;
+    const syncTheme = () => darkToggle.setAttribute('aria-pressed', String(isDark()));
+    darkToggle.addEventListener('click', () => {
+      const next = isDark() ? 'light' : 'dark';
+      root.dataset.theme = next;
+      try { localStorage.setItem('theme', next); } catch {}
+      syncTheme();
+    });
+    colorScheme.addEventListener('change', syncTheme);
+    syncTheme();
+    const sidebar = document.getElementById('sidebar');
+    const sidebarOverlay = document.getElementById('sidebarOverlay');
+    const hamburger = document.getElementById('hamburger');
+    const sidebarClose = document.getElementById('sidebarClose');
+    const frame = document.getElementById('appFrame');
+    const mobile = window.matchMedia('(max-width: 768px)');
+    function closeSidebar(returnFocus) {
+      const wasOpen = sidebar.classList.contains('open');
+      sidebar.classList.remove('open');
+      sidebarOverlay.classList.remove('open');
+      hamburger.setAttribute('aria-expanded', 'false');
+      frame.inert = false;
+      if (returnFocus && wasOpen && mobile.matches) hamburger.focus();
+    }
+    function toggleSidebar() {
+      if (sidebar.classList.contains('open')) return closeSidebar(true);
+      sidebar.classList.add('open');
+      sidebarOverlay.classList.add('open');
+      hamburger.setAttribute('aria-expanded', 'true');
+      sidebarClose.focus();
+      frame.inert = true;
+    }
+    hamburger.addEventListener('click', toggleSidebar);
+    sidebarClose.addEventListener('click', () => closeSidebar(true));
+    sidebarOverlay.addEventListener('click', () => closeSidebar(true));
+    mobile.addEventListener('change', () => closeSidebar(false));
+    document.addEventListener('keydown', event => {
+      if (!sidebar.classList.contains('open')) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSidebar(true);
+      }
+      if (event.key === 'Tab') {
+        const controls = [...sidebar.querySelectorAll('a[href], button:not([disabled])')];
+        if (event.shiftKey && document.activeElement === controls[0]) {
+          event.preventDefault(); controls.at(-1).focus();
+        } else if (!event.shiftKey && document.activeElement === controls.at(-1)) {
+          event.preventDefault(); controls[0].focus();
+        }
+      }
+    });
+    function measureTables() {
+      for (const table of document.querySelectorAll('.table-wrap')) {
+        if (table.scrollWidth > table.clientWidth) {
+          if (!table.hasAttribute('tabindex')) {
+            table.tabIndex = 0;
+            table.dataset.scrollTab = 'true';
+          }
+          if (!table.hasAttribute('aria-label') && !table.hasAttribute('aria-labelledby')) {
+            table.setAttribute('aria-label', 'Scrollable table');
+            table.setAttribute('role', 'region');
+          }
+        } else if (table.dataset.scrollTab) {
+          table.removeAttribute('tabindex');
+          delete table.dataset.scrollTab;
+        }
+      }
+    }
+    window.addEventListener('resize', measureTables);
+    window.addEventListener('load', measureTables);
+    document.addEventListener('click', async event => {
+      const button = event.target.closest('.copy-btn');
+      if (!button) return;
+      const snippet = button.closest('pre')?.cloneNode(true);
+      snippet?.querySelectorAll('.copy-btn').forEach(node => node.remove());
+      const value = button.dataset.copyText || snippet?.textContent.trim();
+      if (!value) return;
+      const status = document.getElementById('copyStatus');
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error('Clipboard permission is unavailable');
+        await navigator.clipboard.writeText(value);
+        status.textContent = 'Copied to clipboard.';
+        const label = button.textContent;
+        button.textContent = 'Copied';
+        window.setTimeout(() => { button.textContent = label; }, 1600);
+      } catch {
+        status.textContent = 'Clipboard unavailable. Select the command and copy it manually.';
+        button.textContent = 'Copy manually';
+        const pre = button.closest('pre');
+        if (pre && window.getSelection) {
+          const range = document.createRange();
+          range.selectNodeContents(pre);
+          if (button.parentNode === pre) range.setStartAfter(button);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+      }
+    });
+  })();
+</script>

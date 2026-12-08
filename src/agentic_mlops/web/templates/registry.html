@@ -1,48 +1,32 @@
-{% extends "base.html" %}
-{% block title %}Model Registry — MLOps{% endblock %}
-
-{% block content %}
-<div class="page-header" style="display:flex; justify-content:space-between; align-items:flex-start">
-  <div>
-    <h1>Model Registry</h1>
-    <p>All registered model versions from the local registry</p>
-  </div>
-  <a href="/registry/compare" class="btn btn-secondary">⇄ Compare models</a>
-</div>
-
-<div class="card">
-  <div class="card-title">Registered Models</div>
+{% extends "registry_layout.html" %}
+{% from "registry_ui.html" import score, value %}
+{% block title %}Model Registry · MLOps{% endblock %}
+{% block registry_content %}
+<header class="page-header">
+  <h1>Model Registry</h1>
+  <p>Review registered model versions, quality metrics and their lineage.</p>
+  <nav class="registry-actions" aria-label="Model registry views">
+    <a href="/registry/compare" class="btn btn-secondary">Compare models</a>
+    <a href="/registry/rank" class="btn btn-secondary">Model rankings</a>
+  </nav>
+</header>
+<section class="card" aria-labelledby="models-heading">
+  <h2 id="models-heading" class="card-title registry-heading">Registered Models</h2>
   {% if models %}
-  <div class="table-wrap">
+  <div class="table-wrap registry-table" role="region" aria-label="Registered models" tabindex="0">
     <table>
-      <thead>
-        <tr>
-          <th>Model Name</th>
-          <th>Latest Version</th>
-          <th>mAP50</th>
-          <th>Registered</th>
-          <th></th>
-        </tr>
-      </thead>
+      <caption>{{ models | length }} registered model{{ 's' if models | length != 1 }}</caption>
+      <thead><tr>
+        <th scope="col">Model name</th><th scope="col">Latest version</th>
+        <th scope="col">mAP50</th><th scope="col">Registered</th>
+      </tr></thead>
       <tbody>
         {% for m in models %}
         <tr>
-          <td>
-            <a href="/registry/{{ m.model_name }}" class="table-link">{{ m.model_name }}</a>
-          </td>
-          <td class="mono muted">v{{ m.get('version', '—') }}</td>
-          <td>
-            {% set map50 = m.get('map50') %}
-            {% if map50 is not none %}
-            <span style="color:{% if map50 >= 0.8 %}var(--green){% elif map50 >= 0.6 %}var(--orange){% else %}var(--red){% endif %}; font-weight:600">
-              {{ "%.3f" | format(map50) }}
-            </span>
-            {% else %}
-            <span class="muted">—</span>
-            {% endif %}
-          </td>
-          <td class="muted">{{ fmt_dt(m.get('registered_at')) }}</td>
-          <td><a href="/registry/{{ m.model_name }}" class="btn btn-secondary btn-sm">Details →</a></td>
+          <th scope="row"><a href="/registry/{{ m.model_name | urlencode }}" class="table-link">{{ m.model_name }}</a></th>
+          <td class="mono">{{ 'v' ~ m.version if m.version is defined and m.version is not none else value(none) }}</td>
+          <td class="mono registry-metric">{{ score(m.get('map50'), 'mAP50 for ' ~ m.model_name) }}</td>
+          <td>{{ fmt_dt(m.get('registered_at')) }}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -50,10 +34,9 @@
   </div>
   {% else %}
   <div class="empty-state">
-    <div class="empty-icon">📦</div>
-    <p>No models registered yet.<br>
-       Run a workflow with the <code>model_registry</code> step to register a model.</p>
+    <p>No models registered yet.</p>
+    <p>Run an approved workflow with the <code>model_registry</code> step to populate this registry.</p>
   </div>
   {% endif %}
-</div>
+</section>
 {% endblock %}

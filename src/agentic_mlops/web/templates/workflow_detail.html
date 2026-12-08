@@ -8,7 +8,7 @@
     &nbsp;<span class="badge {{ status_class(state.get('status','')) }}">{{ state.get('status','—') }}</span>
   </h1>
   <p>
-    Trigger: <strong>{{ state.get('trigger','manual') }}</strong>
+    <a href="">Refresh run</a> · Trigger: <strong>{{ state.get('trigger','manual') }}</strong>
     &nbsp;·&nbsp; Started: <strong>{{ fmt_dt(state.get('started_at')) }}</strong>
     {% if state.get('updated_at') %}
     &nbsp;·&nbsp; Updated: <strong>{{ fmt_dt(state.get('updated_at')) }}</strong>
@@ -23,7 +23,7 @@
 <!-- Pending approval banner -->
 {% if state.get('status') == 'pending_approval' %}
 <div class="alert alert-warning">
-  <strong>⏸ Approval Required</strong> — This workflow is paused at a human gate
+  <strong>Approval Required</strong> — This workflow is paused at a human gate
   (<strong>{{ state.get('current_state','') }}</strong>).
   <a href="{{ '/training/' if browser_managed else '/approve/' }}{{ state.workflow_id }}" class="btn btn-sm btn-primary" style="margin-left:14px; vertical-align:middle">Submit Decision →</a>
 </div>
@@ -33,8 +33,8 @@
 
   <!-- Steps -->
   <div class="card">
-    <div class="card-title">Pipeline Steps <span class="muted" style="text-transform:none; font-weight:400; font-size:11.5px">(click row to expand output)</span></div>
-    <div class="table-wrap">
+    <div class="card-title">Pipeline Steps <span class="muted" style="text-transform:none; font-weight:400; font-size:11.5px">(expand a step to inspect output)</span></div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Pipeline steps">
       <table id="stepsTable">
         <thead>
           <tr><th>Step</th><th>Status</th><th>Key Output</th></tr>
@@ -47,39 +47,11 @@
           {% set s = step_status.get(step, '') %}
           {% set s_lower = s.lower() if s else '' %}
           {% set out = step_outputs.get(step, {}) %}
-          <tr
-            class="step-row"
-            data-step="{{ step }}"
-            style="cursor:pointer"
-            onclick="toggleStepDetail('{{ step }}')"
-          >
-            <td>
-              <span class="step-name">
-                <span>{{ step_icon(step) }}</span>
-                <span>{{ step }}</span>
-                {% if out %}<span style="color:var(--muted); font-size:11px; margin-left:4px">▸</span>{% endif %}
-              </span>
-            </td>
-            <td>
-              {% if s %}
-              <span class="badge {{ status_class(s_lower) }}">{{ s }}</span>
-              {% elif step == state.get('last_agent') and state.get('status') == 'running' %}
-              <span class="badge badge-running">running…</span>
-              {% else %}
-              <span class="muted">—</span>
-              {% endif %}
-            </td>
-            <td class="muted mono" style="font-size:11px">
-              {% if out.get('status') %}{{ out.status }}{% endif %}
-              {% if out.get('message') %}<span style="margin-left:4px">{{ out.message[:60] }}{% if out.message | length > 60 %}…{% endif %}</span>{% endif %}
-            </td>
-          </tr>
-          <!-- Detail accordion row -->
-          {% if out %}
-          <tr id="step-detail-{{ step }}" style="display:none; background:#fafafa">
-            <td colspan="3" style="padding:0 14px 12px">
-              <div style="margin-top:8px">
-                {% if out.get('artifacts') %}
+          <tr data-step="{{ step }}">
+            <th scope="row">
+              {% if out %}<details id="step-detail-{{ step }}"><summary>{{ step }}</summary>
+              <div class="step-output" style="min-width:12rem; overflow-wrap:anywhere">
+                {% if out.get('artifacts') is mapping %}
                 <div style="margin-bottom:8px; font-size:12px">
                   <span class="muted" style="font-weight:600">Artifacts:</span>
                   {% for k, v in out.artifacts.items() %}
@@ -101,12 +73,25 @@
                 {% endif %}
                 <details>
                   <summary style="cursor:pointer; font-size:11.5px; color:var(--muted); margin-bottom:4px">Full JSON output</summary>
-                  <pre class="cli" style="background:#1a1a2e; font-size:11px; max-height:260px; overflow:auto; margin:4px 0 0"><button class="copy-btn">Copy</button>{{ out | tojson(indent=2) }}</pre>
+                  <pre class="cli" style="font-size:11px; max-height:260px; overflow:auto; margin:4px 0 0"><button type="button" class="copy-btn">Copy</button>{{ out | tojson(indent=2) }}</pre>
                 </details>
-              </div>
+              </div></details>
+              {% else %}{{ step }}{% endif %}
+            </th>
+            <td>
+              {% if s %}
+              <span class="badge {{ status_class(s_lower) }}">{{ s }}</span>
+              {% elif step == state.get('last_agent') and state.get('status') == 'running' %}
+              <span class="badge badge-running">running…</span>
+              {% else %}
+              <span class="muted">—</span>
+              {% endif %}
+            </td>
+            <td class="muted mono" style="font-size:11px">
+              {% if out.get('status') %}{{ out.status }}{% endif %}
+              {% if out.get('message') %}<span style="margin-left:4px">{{ out.message[:60] }}{% if out.message | length > 60 %}…{% endif %}</span>{% endif %}
             </td>
           </tr>
-          {% endif %}
           {% endfor %}
         </tbody>
       </table>
@@ -144,13 +129,13 @@
       {% if tags %}
       <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px">
         {% for k, v in tags.items() %}
-        <span style="display:inline-flex; align-items:center; gap:5px; background:#e8f0fb; color:#004088; border-radius:20px; padding:4px 10px; font-size:12px; font-weight:500">
+        <span style="display:inline-flex; align-items:center; gap:5px; background:var(--bg); color:var(--text); border-radius:20px; padding:4px 10px; font-size:12px; font-weight:500">
           <span class="mono">{{ k }}</span>
           <span style="color:var(--muted)">=</span>
           <span>{{ v }}</span>
           <form method="post" action="/workflows/{{ state.workflow_id }}/tags" style="display:inline; margin:0">
             <input type="hidden" name="remove_key" value="{{ k }}">
-            <button type="submit" style="background:none; border:none; cursor:pointer; color:var(--muted); font-size:13px; padding:0 2px; line-height:1">×</button>
+            <button type="submit" style="background:none; border:none; cursor:pointer; color:var(--muted); font-size:13px; padding:0 2px; line-height:1" aria-label="Remove tag {{ k }}">×</button>
           </form>
         </span>
         {% endfor %}
@@ -160,19 +145,19 @@
       {% endif %}
       <form method="post" action="/workflows/{{ state.workflow_id }}/tags" style="display:flex; gap:8px; align-items:flex-end">
         <div>
-          <label style="font-size:11px; margin-bottom:3px">Key</label>
-          <input type="text" name="tag_key" placeholder="env" style="width:110px; padding:6px 9px; font-size:12.5px">
+          <label style="font-size:11px; margin-bottom:3px" for="tag-key">Key</label>
+          <input type="text" name="tag_key" id="tag-key" placeholder="env" style="width:110px; padding:6px 9px; font-size:12.5px">
         </div>
         <div>
-          <label style="font-size:11px; margin-bottom:3px">Value</label>
-          <input type="text" name="tag_value" placeholder="prod" style="width:130px; padding:6px 9px; font-size:12.5px">
+          <label style="font-size:11px; margin-bottom:3px" for="tag-value">Value</label>
+          <input type="text" name="tag_value" id="tag-value" placeholder="prod" style="width:130px; padding:6px 9px; font-size:12.5px">
         </div>
         <button type="submit" class="btn btn-secondary btn-sm">Add tag</button>
       </form>
     </div>
 
     {% if state.get('status') in ('pending_approval', 'failed') %}
-    <div class="card" style="background:#fffbf0; border-color:#fcd88a">
+    <div class="card" style="background:var(--surface); border-color:var(--border)">
       <div class="card-title">Resume Workflow</div>
       <form method="post" action="/workflows/{{ state.workflow_id }}/resume" style="margin-bottom:12px">
         <button type="submit" class="btn btn-primary">↩ Resume from here</button>
@@ -182,7 +167,7 @@
       </form>
       <details>
         <summary style="cursor:pointer; font-size:12px; color:var(--muted)">Or run from CLI</summary>
-        <pre class="cli" style="background:#2a2020; margin-top:8px"><button class="copy-btn">Copy</button>agentic-mlops run-workflow \
+        <pre class="cli" style="margin-top:8px"><button type="button" class="copy-btn">Copy</button>agentic-mlops run-workflow \
   --workflow-id {{ state.workflow_id }} \
   --config configs/orchestrator.yaml \
   --resume</pre>
@@ -369,7 +354,6 @@
 <!-- Audit log -->
 <div class="card">
   <div class="card-title">Audit Log <span class="muted" style="text-transform:none;font-weight:400">(newest first)</span></div>
-  {% if audit_log %}
   <ul class="timeline">
     {% for entry in audit_log %}
     {% set ev = entry.get('event','') %}
@@ -388,27 +372,15 @@
     </li>
     {% endfor %}
   </ul>
-  {% else %}
-  <p class="muted">No audit entries yet.</p>
-  {% endif %}
+  {% if not audit_log %}<p class="muted" id="audit-empty">No audit entries yet.</p>{% endif %}
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-  // ── Step output accordion ─────────────────────────────────────────────────
-  function toggleStepDetail(step) {
-    const row = document.getElementById('step-detail-' + step);
-    if (!row) return;
-    const isHidden = row.style.display === 'none';
-    row.style.display = isHidden ? '' : 'none';
-    const arrow = document.querySelector('[data-step="' + step + '"] .step-name span:last-child');
-    if (arrow) arrow.textContent = isHidden ? '▾' : '▸';
-  }
-
   (function() {
     const initialStatus = {{ state.get('status', 'unknown') | tojson }};
-    if (initialStatus !== 'running') return;
+    if (initialStatus !== 'running' || !window.EventSource) return;
 
     const wfId = {{ state.workflow_id | tojson }};
 
@@ -419,7 +391,7 @@
       liveEl = document.createElement('span');
       liveEl.id = 'liveIndicator';
       liveEl.style.cssText = 'margin-left:8px; font-size:11px; color:var(--muted)';
-      liveEl.textContent = '● live';
+      liveEl.textContent = 'Live status';
       headerP.appendChild(liveEl);
     }
     function setLastUpdated(ts) {
@@ -427,10 +399,12 @@
       try { liveEl.textContent = '● live · updated ' + new Date(ts).toLocaleTimeString(); } catch(e) {}
     }
 
-    const es = new EventSource('/api/workflows/' + wfId + '/stream');
+    const es = new EventSource('/api/workflows/' + encodeURIComponent(wfId) + '/stream');
 
     es.onmessage = function(event) {
-      const data = JSON.parse(event.data);
+      let data;
+      try { data = JSON.parse(event.data); } catch (_) { return; }
+      if (typeof data.status !== 'string') return;
 
       const topBadge = document.querySelector('.page-header .badge');
       if (topBadge) {
@@ -441,16 +415,13 @@
 
       if (data.status !== 'running') {
         es.close();
-        if (liveEl) liveEl.textContent = '■ done';
-        window.location.reload();
+        if (liveEl) liveEl.textContent = 'Run status updated. Refresh for latest details.';
       }
     };
 
     es.onerror = function() {
       es.close();
-      if (liveEl) liveEl.textContent = '⚠ disconnected — reloading…';
-      // Fallback: reload after 5 s to show latest state
-      setTimeout(function() { window.location.reload(); }, 5000);
+      if (liveEl) liveEl.textContent = 'Live connection lost. Refresh for latest details.';
     };
   })();
 
@@ -476,16 +447,27 @@
       try { return new Date(ts).toISOString().slice(0,16).replace('T',' '); } catch(e) { return ts.slice(0,16); }
     }
     function renderEntry(entry) {
-      const ev = entry.event || '';
+      const ev = String(entry.event || '');
       const parts = [];
-      if (entry.step) parts.push('<strong>' + entry.step + '</strong>');
+      if (entry.step) parts.push(entry.step);
       if (entry.status) parts.push('status: ' + entry.status);
-      if (entry.error) parts.push('<span style="color:var(--red)">' + entry.error + '</span>');
+      if (entry.error) parts.push(entry.error);
       parts.push(fmtTs(entry.timestamp));
       const li = document.createElement('li');
-      li.innerHTML = '<span class="timeline-icon ' + iconClass(ev) + '">' + (ICONS[ev] || '·') + '</span>'
-        + '<div class="timeline-body"><div class="timeline-event">' + ev + '</div>'
-        + '<div class="timeline-meta">' + parts.join(' · ') + '</div></div>';
+      const icon = document.createElement('span');
+      icon.className = 'timeline-icon ' + iconClass(ev);
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = ICONS[ev] || '·';
+      const body = document.createElement('div');
+      body.className = 'timeline-body';
+      const event = document.createElement('div');
+      event.className = 'timeline-event';
+      event.textContent = ev;
+      const meta = document.createElement('div');
+      meta.className = 'timeline-meta';
+      meta.textContent = parts.join(' · ');
+      body.append(event, meta);
+      li.append(icon, body);
       return li;
     }
 
@@ -495,9 +477,10 @@
         .then(function(data) {
           if (data.total > knownTotal) {
             const timeline = document.querySelector('.timeline');
+            document.getElementById('audit-empty')?.remove();
             const newCount = data.total - knownTotal;
             const newEntries = (data.entries || []).slice(0, newCount);
-            newEntries.forEach(function(entry) {
+            newEntries.reverse().forEach(function(entry) {
               timeline.insertBefore(renderEntry(entry), timeline.firstChild);
             });
             knownTotal = data.total;

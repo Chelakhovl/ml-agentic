@@ -4,19 +4,100 @@ from __future__ import annotations
 
 import base64
 import secrets
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import Response
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import PlainTextResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
 
 from .routes import router
 from .training_accounts import authenticate, load_accounts, permits
 from .training_queue import TrainingQueue
 from .training_routes import load_catalog
 from .training_routes import router as training_router
+
+_ERROR_COPY = {
+    400: ("Request not understood", "Check the request or return to the dashboard."),
+    401: ("Sign-in required", "Open the dashboard and enter your dashboard credentials."),
+    403: ("You don’t have access", "Return to the dashboard or ask an administrator for access."),
+    404: ("Page not found", "The page or item may have moved. Find it from the dashboard."),
+    405: ("Action not supported", "Open the dashboard and use the controls there."),
+    409: ("This action is no longer available", "Reopen the page to see the current status."),
+    422: ("Check the form", "Check the required fields before submitting the form again."),
+    500: ("Something went wrong", "Try again later. If it persists, contact your administrator."),
+}
+_MACHINE_PATHS = {"/health", "/healthz", "/metrics", "/openapi.json", "/docs", "/redoc"}
+
+
+def _wants_html(request: Request) -> bool:
+    """Negotiate display errors only for clients explicitly asking for HTML."""
+    path = request.scope["path"].removeprefix(request.scope.get("root_path", "")).rstrip("/")
+    if path in _MACHINE_PATHS or path.lstrip("/").split("/", 1)[0] in {"api", "webhooks"}:
+        return False
+    if request.headers.get("sec-fetch-mode") not in (None, "navigate"):
+        return False
+    qualities: dict[str, float] = {}
+    for value in request.headers.get("accept", "").split(","):
+        media_type, *parameters = value.lower().split(";")
+        quality = 1.0
+        for item in parameters:
+            key, _, raw = item.strip().partition("=")
+            if key == "q":
+                try:
+                    quality = float(raw)
+                except ValueError:
+                    quality = 0.0
+        qualities[media_type.strip()] = quality
+    html = qualities.get("text/html", 0.0)
+    return html > 0 and html >= qualities.get("application/json", 0.0)
+
+
+def _html_error(
+    request: Request,
+    status: int,
+    headers: Mapping[str, str] | None = None,
+    *,
+    detail: str | None = None,
+) -> Response:
+    title, guidance = _ERROR_COPY[status]
+    response_headers = {
+        name.lower(): value
+        for name, value in (headers or {}).items()
+        if name.lower() not in {"content-type", "content-length", "content-encoding"}
+    }
+    vary = response_headers.get("vary")
+    response_headers["vary"] = f"{vary}, Accept" if vary else "Accept"
+    response_headers["cache-control"] = "no-store"
+    return request.app.state.templates.TemplateResponse(
+        request=request,
+        name="error.html",
+        context={
+            "status": status,
+            "title": title,
+            "guidance": guidance,
+            "detail": detail,
+            "training_enabled": request.app.state.training_queue is not None,
+        },
+        status_code=status,
+        headers=response_headers,
+    )
+
+
+def _auth_error(
+    request: Request,
+    content: str,
+    status_code: int,
+    headers: Mapping[str, str] | None = None,
+) -> Response:
+    if _wants_html(request):
+        return _html_error(request, status_code, headers)
+    return Response(content, status_code=status_code, headers=headers)
 
 
 def create_app(
@@ -103,6 +184,27 @@ def create_app(
         version="1.0.0",
     )
 
+    @app.exception_handler(HTTPException)
+    async def _display_http_error(request: Request, exc: HTTPException) -> Response:
+        if exc.status_code in _ERROR_COPY and _wants_html(request):
+            # Form messages are deliberate route guidance. Don't echo paths, auth
+            # diagnostics, exception strings, or values from validation failures.
+            detail = exc.detail if exc.status_code == 422 and isinstance(exc.detail, str) else None
+            return _html_error(request, exc.status_code, exc.headers, detail=detail)
+        return await http_exception_handler(request, exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def _display_validation_error(request: Request, exc: RequestValidationError) -> Response:
+        if _wants_html(request):
+            return _html_error(request, 422)
+        return await request_validation_exception_handler(request, exc)
+
+    @app.exception_handler(Exception)
+    async def _display_server_error(request: Request, exc: Exception) -> Response:
+        if _wants_html(request):
+            return _html_error(request, 500)
+        return PlainTextResponse("Internal Server Error", status_code=500)
+
     # ── Authentication middleware ──────────────────────────────────────────────
     # Priority: OIDC JWT > API key > Basic Auth.
     # Any single matching layer grants access and sets request.state.actor.
@@ -117,14 +219,17 @@ def create_app(
                 authenticate, accounts, request.headers.get("Authorization", "")
             )
             if login is None:
-                return Response(
+                return _auth_error(
+                    request,
                     "Named account required.",
                     status_code=401,
                     headers={"WWW-Authenticate": 'Basic realm="MLOps Training", charset="UTF-8"'},
                 )
             actor, role = login
             if not permits(role, request.method, request.url.path):
-                return Response("This training action requires a different role.", status_code=403)
+                return _auth_error(
+                    request, "This training action requires a different role.", status_code=403
+                )
             request.state.actor = actor
             request.state.training_role = role
             return await call_next(request)
@@ -169,13 +274,15 @@ def create_app(
                             last_exc = exc
                     if actor is None:
                         # Recognised as JWT attempt but failed — reject.
-                        return Response(
+                        return _auth_error(
+                            request,
                             content=f"OIDC token validation failed: {last_exc}",
                             status_code=401,
                             headers={"WWW-Authenticate": "Bearer"},
                         )
                 except ImportError:
-                    return Response(
+                    return _auth_error(
+                        request,
                         content="OIDC is configured but 'auth' extra is not installed.",
                         status_code=500,
                     )
@@ -191,7 +298,8 @@ def create_app(
                     if secrets.compare_digest(candidate, _api_key):
                         actor = "api-key"
                     else:
-                        return Response(
+                        return _auth_error(
+                            request,
                             content="Invalid API key.",
                             status_code=401,
                             headers={"WWW-Authenticate": 'Bearer realm="MLOps Dashboard"'},
@@ -207,7 +315,8 @@ def create_app(
                     if user_ok and pass_ok:
                         actor = req_user
                     else:
-                        return Response(
+                        return _auth_error(
+                            request,
                             content="Invalid credentials.",
                             status_code=401,
                             headers={"WWW-Authenticate": 'Basic realm="MLOps Dashboard"'},
@@ -222,7 +331,8 @@ def create_app(
                     headers = {"WWW-Authenticate": 'Basic realm="MLOps Dashboard"'}
                 else:
                     headers = {"WWW-Authenticate": 'Bearer realm="MLOps Dashboard"'}
-                return Response(
+                return _auth_error(
+                    request,
                     content="Unauthorized — authentication required.",
                     status_code=401,
                     headers=headers,

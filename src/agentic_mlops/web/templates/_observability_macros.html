@@ -1,0 +1,75 @@
+{% macro metric(label, value, unit='') %}
+<div class="obs-metric">
+  <dt>{{ label }}</dt>
+  <dd>{% if value is not none %}{{ value }}{% if unit %} <small>{{ unit }}</small>{% endif %}{% else %}<small>Not recorded</small>{% endif %}</dd>
+</div>
+{% endmacro %}
+
+{% macro percent(value, decimals=1) -%}
+{{ ("%.*f%%" | format(decimals, value * 100)) if value is number else 'Not recorded' }}
+{%- endmacro %}
+
+{% macro integer_unit(value) -%}
+{{ "%.0f" | format(value) if value is number else 'Not recorded' }}
+{%- endmacro %}
+
+{% macro usd(value) -%}
+{{ ('$%.4f' | format(value)) if value is number else 'Not recorded' }}
+{%- endmacro %}
+
+{% macro distribution(values) %}
+  {% set values = values or {} %}
+  {% if values %}
+  <p class="obs-note">Share of detected objects by class</p>
+  <ul class="obs-bars">
+    {% for name, proportion in values | dictsort(by='value', reverse=true) %}
+    <li>
+      <span>{{ name }}</span>
+      <meter min="0" max="1" value="{{ proportion }}" aria-label="{{ name }} share">{{ percent(proportion) }}</meter>
+      <span class="obs-number">{{ percent(proportion) }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="obs-note">No class distribution was recorded for this window.</p>
+  {% endif %}
+{% endmacro %}
+
+{% macro sample_table(samples, caption, filterable=false, limit=none) %}
+<div class="table-wrap obs-table" tabindex="0" role="region" aria-label="{{ caption }}">
+  <table>
+    <thead><tr>
+      <th scope="col">Image ID</th><th scope="col">Timestamp</th>
+      <th scope="col" class="obs-number">Detections</th><th scope="col" class="obs-number">Min Confidence</th>
+      <th scope="col">Reason</th>
+    </tr></thead>
+    <tbody>
+    {% for sample in samples[:limit] %}
+    {% set confidence = sample.get('min_confidence') %}
+    <tr{% if filterable %} data-observability-sample="{{ sample.get('image_id', '') }}"{% endif %}>
+      <th class="mono" scope="row">{{ sample.get('image_id') or '—' }}</th>
+      <td>{{ fmt_dt(sample.get('timestamp')) }}</td>
+      <td class="obs-number">{{ sample.get('num_detections', 0) }}</td>
+      <td class="obs-number">{{ "%.3f" | format(confidence) if confidence is number else '—' }}</td>
+      <td>{{ sample.get('reason', '—') }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endmacro %}
+
+{% macro ingest_command(id, manifest_path) %}
+<div class="obs-stack">
+  <p>Manifest: <code class="mono">{{ manifest_path }}</code></p>
+  <p class="obs-note">Replace the manifest and output placeholders and point the command at the original inference images.</p>
+  <pre class="obs-code" id="{{ id }}">agentic-mlops ingest-hard-samples "/path/to/hard_samples_manifest.json" \
+  --images-source-dir "/path/to/original/images" \
+  --dataset-name hard_samples_retraining \
+  --output-dir "/path/to/hard_sample_ingestion"</pre>
+  <div class="obs-actions">
+    <button type="button" class="btn btn-secondary btn-sm" data-observability-copy="{{ id }}" hidden>Copy command</button>
+    <span class="obs-note" role="status" data-observability-copy-status></span>
+  </div>
+</div>
+{% endmacro %}

@@ -3,7 +3,10 @@
 {% block content %}
 <div class="page-header">
   <h1>{{ job.dataset }}</h1>
-  <p>{{ job.id }} · <strong>{{ job.status }}</strong></p>
+  <p><span class="mono">{{ job.id }}</span> · <strong>{{ job.status }}</strong></p>
+  <p><a href="">Refresh status</a>{% if job.status in ['queued', 'running', 'cancel_requested'] %}
+    <span id="jobRefreshControls" hidden> · <button id="pauseJobRefresh" type="button" class="btn btn-secondary btn-sm" aria-pressed="false">Pause auto-refresh</button></span>
+  {% endif %}</p>
 </div>
 {% if snapshot %}
 <div class="card">
@@ -22,7 +25,7 @@
 {% if job.status == 'queued' %}
 <p class="alert alert-info">Waiting for the local training worker. Queue position: {{ progress.position or "updating" }}.</p>
 {% endif %}
-{% if job.detail %}<p class="alert alert-warning">{{ job.detail }}</p>{% endif %}
+{% if job.detail %}<p class="alert alert-warning" role="status">{{ job.detail }}</p>{% endif %}
 {% if progress.parent %}
 <p>This attempt retries <a href="/training/{{ progress.parent }}">{{ progress.parent }}</a>.</p>
 {% endif %}
@@ -82,9 +85,9 @@
   <div class="card-title">Human decision required</div>
   <p>Approval records the decision. It does not deploy the model.</p>
   {% if request.state.training_role | default('approver') == 'approver' %}
-  <form method="post" action="/training/{{ job.id }}/decision">
-    <button class="btn btn-primary" name="action" value="approve_model">Approve model</button>
-    <button class="btn btn-secondary" name="action" value="reject_model">Reject model</button>
+  <form method="post" action="/training/{{ job.id }}/decision" style="display:flex; gap:.5rem; flex-wrap:wrap">
+    <button type="submit" class="btn btn-primary" name="action" value="approve_model">Approve model</button>
+    <button type="submit" class="btn btn-secondary" name="action" value="reject_model">Reject model</button>
   </form>
   {% else %}
   <p>Only an approver can record the decision.</p>
@@ -103,6 +106,33 @@
 {% endblock %}
 {% block scripts %}
 {% if job.status in ['queued', 'running', 'cancel_requested'] %}
-<script>window.setTimeout(() => window.location.reload(), 3000);</script>
+<script>
+(() => {
+  const controls = document.getElementById('jobRefreshControls');
+  const button = document.getElementById('pauseJobRefresh');
+  if (!controls || !button) return;
+  controls.hidden = false;
+  const storageKey = 'mlops-training-refresh:' + window.location.pathname;
+  const readPause = () => {
+    try { return window.sessionStorage.getItem(storageKey) === '1'; } catch (_) { return false; }
+  };
+  let paused = readPause();
+  const update = () => {
+    button.setAttribute('aria-pressed', String(paused));
+    button.textContent = paused ? 'Resume auto-refresh' : 'Pause auto-refresh';
+  };
+  update();
+  button.addEventListener('click', () => {
+    paused = !paused;
+    try { window.sessionStorage.setItem(storageKey, paused ? '1' : '0'); } catch (_) {}
+    update();
+  });
+  window.setInterval(() => {
+    if (!paused && !document.hidden && document.activeElement === document.body) {
+      window.location.reload();
+    }
+  }, 3000);
+})();
+</script>
 {% endif %}
 {% endblock %}

@@ -1,0 +1,29 @@
+{% macro value(data, precision=none) -%}
+  {%- if data is not none and data is not undefined and data != '' -%}
+  {{ ('%.*f' | format(precision, data)) if precision is not none else data }}
+  {%- else -%}<span class="muted">—</span>{%- endif -%}
+{%- endmacro %}
+{% macro score(data, name, precision=3) -%}
+  {{ value(data, precision) }}
+  {% if data is number and 0 <= data <= 1 %}
+  <meter min="0" max="1" value="{{ data }}" aria-label="{{ name }}">{{ data }}</meter>
+  {% endif %}
+{%- endmacro %}
+{% macro lineage(label, data) -%}
+  {% if data is not none and data is not undefined and data != '' %}
+    <div><dt>{{ label }}</dt><dd class="mono">{{ data }}</dd></div>
+  {% endif %}
+{%- endmacro %}
+{% macro raw(data) %}
+<details class="registry-json">
+  <summary>Raw lineage JSON</summary>
+  <pre>{{ data | tojson(indent=2) }}</pre>
+</details>
+{% endmacro %}
+{% macro status(data) -%}
+  {% if data %}
+  {% set theme = {'passed': 'completed', 'warning': 'pending', 'review_required': 'pending',
+                  'failed': 'failed'}.get(data, 'default') %}
+  <span class="badge badge-{{ theme }}">{{ data | replace('_', ' ') }}</span>
+  {% else %}{{ value(none) }}{% endif %}
+{%- endmacro %}

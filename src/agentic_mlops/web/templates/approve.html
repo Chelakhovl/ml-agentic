@@ -23,8 +23,8 @@
   {% else %}
   <div class="alert alert-warning">
     <strong>H5 Model Approval</strong><br>
-    Review the evaluation metrics before approving this model for registration.
-    An <code>approve_model</code> decision triggers model registration + optional deployment.
+    Review the evaluation metrics before approving this model.
+    An <code>approve_model</code> decision lets the workflow continue to any configured registration or deployment steps.
     Any other action ends the run gracefully with an appropriate status.
   </div>
   {% endif %}
@@ -34,13 +34,14 @@
   {% if step_outputs %}
   <div class="card">
     <div class="card-title">Context from completed steps</div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Completed step outputs">
     <table style="font-size:12.5px">
       <tbody>
         {% for step, out in step_outputs.items() %}
         {% if out and out.items() | list | length > 0 %}
         <tr>
           <td class="muted" style="padding:5px 0; width:150px; vertical-align:top">{{ step }}</td>
-          <td style="padding:5px 0" class="mono" style="font-size:11px">
+          <td class="mono" style="padding:5px 0; overflow-wrap:anywhere">
             {% for k, v in out.items() %}
             {% if v is not none and v != '' and v != [] %}
             <span style="color:var(--muted)">{{ k }}:</span> {{ v }}&nbsp;&nbsp;
@@ -52,6 +53,7 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
   </div>
   {% endif %}
 
@@ -59,8 +61,8 @@
     <div class="card-title">Decision</div>
     <form method="POST" action="/approve/{{ state.workflow_id }}">
       <div class="form-group">
-        <label>Action</label>
-        <select name="action" required>
+        <label for="action">Action</label>
+        <select name="action" id="action" required>
           <option value="" disabled selected>— select an action —</option>
           {% for action in actions %}
           <option value="{{ action }}">{{ action }}</option>
@@ -69,29 +71,23 @@
       </div>
 
       <div class="form-group">
-        <label>Approver Name</label>
-        <input type="text" name="approver" placeholder="jane.doe" required>
+        <label for="approver">Approver Name</label>
+        <input type="text" name="approver" id="approver" placeholder="jane.doe" autocomplete="username">
       </div>
 
       <div class="form-group">
-        <label>Comment <span class="hint">(optional)</span></label>
-        <textarea name="comment" placeholder="Looks good — metrics above threshold, approve for registration."></textarea>
+        <label for="comment">Comment <span class="hint">(optional)</span></label>
+        <textarea name="comment" id="comment" placeholder="Looks good — metrics above threshold, approve for registration."></textarea>
       </div>
 
-      <div style="display:flex; gap:10px; margin-top:4px">
+      <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:4px">
         <button type="submit" class="btn btn-primary">Submit Decision</button>
         <a href="/workflows/{{ state.workflow_id }}" class="btn btn-secondary">Cancel</a>
       </div>
     </form>
   </div>
 
-  <div class="alert alert-info">
-    After submitting, re-run the workflow with <code>--resume</code> to continue from this gate:
-    <pre class="cli" style="margin-top:10px"><button class="copy-btn">Copy</button>agentic-mlops run-workflow \
-  --workflow-id {{ state.workflow_id }} \
-  --config configs/orchestrator.yaml \
-  --resume</pre>
-  </div>
+  <div class="alert alert-info">The dashboard resumes the workflow after you submit a decision.</div>
 
 </div>
 {% endblock %}

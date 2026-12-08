@@ -1,270 +1,106 @@
 {% extends "base.html" %}
-{% block title %}{{ report.get('endpoint_name', 'Monitoring') }} — MLOps{% endblock %}
-
-{% block scripts %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
-{% endblock %}
-
+{% from "_observability_macros.html" import metric, percent, integer_unit, distribution, sample_table, ingest_command with context %}
+{% block title %}{{ report.get('endpoint_name') or 'Monitoring' }} — MLOps{% endblock %}
 {% block content %}
-
-{# ── Breadcrumb ─────────────────────────────────────────────────────────────── #}
-<div style="font-size:12px; color:var(--muted); margin-bottom:16px">
-  <a href="/monitoring" class="table-link">Monitoring</a>
-  &nbsp;/&nbsp; <a href="/workflows/{{ workflow_id }}" class="table-link">{{ workflow_id }}</a>
-  &nbsp;/&nbsp; {{ step }}
-</div>
-
-{# ── Page header ────────────────────────────────────────────────────────────── #}
-{% set action = report.get('recommended_action', 'no_action') %}
-<div class="page-header" style="margin-bottom:20px">
-  <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap">
-    <h1 style="margin:0">{{ report.get('endpoint_name', 'unknown endpoint') }}</h1>
-    <span class="badge {{ status_class(report.get('status', '')) }}">{{ report.get('status', '—') }}</span>
-    {% if action != 'no_action' %}
-    <span class="badge {{ action_class(action) }}">{{ action.replace('_', ' ') }}</span>
-    {% endif %}
-    {% if report.get('requires_human_review') %}
-    <span class="badge badge-pending">human review required</span>
-    {% endif %}
-    {% if report.get('drift_detected') %}
-    <span class="badge badge-failed">drift detected</span>
-    {% endif %}
-  </div>
-  <div class="muted" style="margin-top:6px; font-size:13px">
-    Workflow: <a href="/workflows/{{ workflow_id }}" class="table-link">{{ workflow_id }}</a>
-    &nbsp;·&nbsp; Step: {{ step }}
-    &nbsp;·&nbsp; {{ fmt_dt(report.get('generated_at')) }}
-    {% if report.get('model_version') %}
-    &nbsp;·&nbsp; Model: {{ report.get('model_version') }}
-    {% endif %}
-  </div>
-  {% if report.get('window_start') or report.get('window_end') %}
-  <div class="muted" style="margin-top:3px; font-size:12px">
-    Window: {{ fmt_dt(report.get('window_start')) }} → {{ fmt_dt(report.get('window_end')) }}
-    {% if report.get('monitoring_window') %}&nbsp;({{ report.get('monitoring_window') }}){% endif %}
-  </div>
-  {% endif %}
-</div>
-
-{# ── Metric tiles ───────────────────────────────────────────────────────────── #}
+{% include "_observability_style.html" %}
 {% set metrics = report.get('metrics') or {} %}
 {% set hard_samples = report.get('hard_samples') or [] %}
-
-<div class="card" style="margin-bottom:16px">
-  <div class="card-title">Metrics</div>
-  <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap:16px 24px">
-
-    {% macro tile(label, val, unit='', warn=false, danger=false) %}
+{% set action = report.get('recommended_action') or 'no_action' %}
+{% set status = report.get('status') or 'unknown' %}
+<div class="page-header obs-stack">
+  <nav class="obs-actions" aria-label="Monitoring breadcrumb">
+    <a href="/monitoring" class="table-link">Monitoring reports</a>
+    <a href="/workflows/{{ workflow_id }}" class="table-link">Run {{ workflow_id }}</a>
+  </nav>
+  <div class="obs-head">
     <div>
-      <div style="font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--muted); margin-bottom:3px">{{ label }}</div>
-      <div style="font-size:22px; font-weight:700; color:{% if danger %}var(--red){% elif warn %}var(--orange){% else %}var(--text){% endif %}">
-        {% if val is not none %}{{ val }}{% if unit %}<span style="font-size:13px; font-weight:400; color:var(--muted)">{{ unit }}</span>{% endif %}{% else %}—{% endif %}
-      </div>
+      <h1>{{ report.get('endpoint_name') or 'Unknown endpoint' }}</h1>
+      <p>Inference monitoring · {{ step }}</p>
     </div>
-    {% endmacro %}
-
-    {{ tile("Predictions", report.get('total_predictions')) }}
-    {{ tile("Hard Samples", hard_samples | length,
-            warn=(hard_samples | length) > 0,
-            danger=(hard_samples | length) > 20) }}
-
-    {% set avg_conf = metrics.get('avg_confidence') %}
-    {{ tile("Avg Confidence",
-            "%.3f" | format(avg_conf) if avg_conf is not none else none,
-            warn=avg_conf is not none and avg_conf < 0.5,
-            danger=avg_conf is not none and avg_conf < 0.3) }}
-
-    {% set p95 = metrics.get('p95_latency_ms') %}
-    {{ tile("p95 Latency",
-            "%.0f" | format(p95) if p95 is not none else none, "ms",
-            warn=p95 is not none and p95 > 150,
-            danger=p95 is not none and p95 > 200) }}
-
-    {% set err = metrics.get('error_rate') %}
-    {{ tile("Error Rate",
-            "%.2f%%" | format(err * 100) if err is not none else none,
-            warn=err is not none and err > 0.02,
-            danger=err is not none and err > 0.05) }}
-
-    {% set drift = metrics.get('drift_score') %}
-    {{ tile("Drift Score",
-            "%.3f" | format(drift) if drift is not none else none,
-            warn=drift is not none and drift > 0.15,
-            danger=drift is not none and drift > 0.30) }}
-
+    <div class="obs-badges">
+      <span class="badge {{ status_class(status) }}">{{ status | replace('_', ' ') }}</span>
+      {% if report.get('requires_human_review') %}<span class="badge badge-pending">Human review required</span>{% endif %}
+      {% if report.get('drift_detected') %}<span class="badge badge-failed">Drift detected</span>{% endif %}
+    </div>
   </div>
-</div>
-
-{# ── Triggered alerts ───────────────────────────────────────────────────────── #}
-{% set alerts = report.get('triggered_alerts') or [] %}
-{% set new_classes = report.get('new_classes_detected') or [] %}
-{% if alerts or new_classes %}
-<div class="card" style="margin-bottom:16px; border-left:3px solid var(--red)">
-  <div class="card-title">Triggered Alerts</div>
-  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px">
-    {% for a in alerts %}
-    <span class="badge badge-failed">{{ a.replace('_', ' ') }}</span>
-    {% endfor %}
-    {% for c in new_classes %}
-    <span class="badge badge-blocked">new class: {{ c }}</span>
-    {% endfor %}
-  </div>
-</div>
-{% endif %}
-
-{# ── Class distribution chart ───────────────────────────────────────────────── #}
-{% set dist = report.get('class_distribution') or {} %}
-{% if dist %}
-<div class="card" style="margin-bottom:16px">
-  <div class="card-title">Class Distribution</div>
-  <div style="position:relative; height:220px">
-    <canvas id="distChart"></canvas>
-  </div>
-  {% set low_conf_ratio = metrics.get('low_confidence_ratio') %}
-  {% if low_conf_ratio is not none %}
-  <p class="muted" style="font-size:12px; margin-top:8px">
-    Low-confidence predictions: {{ "%.1f%%" | format(low_conf_ratio * 100) }}
-    {% if drift is not none %}
-    &nbsp;·&nbsp; Drift score: {{ "%.3f" | format(drift) }}
+  <p class="obs-meta">
+    <span>Generated: {{ fmt_dt(report.get('generated_at')) }}</span>
+    {% if report.get('model_version') %}<span>Model: {{ report.model_version }}</span>{% endif %}
+    {% if report.get('window_start') or report.get('window_end') %}
+    <span>Window: {{ fmt_dt(report.window_start) if report.get('window_start') else '—' }} to {{ fmt_dt(report.window_end) if report.get('window_end') else '—' }}{% if report.get('monitoring_window') %} ({{ report.monitoring_window }}){% endif %}</span>
     {% endif %}
   </p>
-  {% endif %}
-  <script>
-  (function(){
-    const dist = {{ dist | tojson }};
-    const labels = Object.keys(dist);
-    const vals = labels.map(k => parseFloat((+dist[k]).toFixed(4)));
-    const colors = labels.map((_, i) => `hsla(${(i * 137) % 360},55%,55%,.80)`);
-    new Chart(document.getElementById('distChart'), {
-      type: 'bar',
-      data: {
-        labels,
-        datasets: [{
-          label: 'Proportion',
-          data: vals,
-          backgroundColor: colors,
-          borderRadius: 4,
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: {
-          y: {
-            beginAtZero: true,
-            title: { display: true, text: 'Proportion', color: 'var(--muted)', font: { size: 11 } },
-          }
-        }
-      }
-    });
-  })();
-  </script>
 </div>
-{% endif %}
 
-{# ── Hard sample ingestion CLI hint ────────────────────────────────────────── #}
-{% if hard_samples %}
-{% set manifest_path = report.get('hard_samples_manifest_path') or ('runs/' ~ workflow_id ~ '/artifacts/' ~ step ~ '/hard_samples_manifest.json') %}
-<div class="card" style="margin-bottom:16px; border-left:3px solid var(--accent)">
-  <div class="card-title">Feed Hard Samples Back into Data Intake</div>
-  <p style="margin:6px 0 10px; font-size:13px; color:var(--muted)">
-    Run the following command to stage these {{ hard_samples | length }} image(s) and run DataIntakeAgent over them:
-  </p>
-  <div style="position:relative">
-    <pre style="background:var(--sidebar-bg); border:1px solid var(--border); border-radius:var(--radius);
-                padding:12px 44px 12px 14px; font-size:12px; white-space:pre-wrap; word-break:break-all;
-                overflow-x:auto; margin:0" id="ingestCmd">agentic-mlops ingest-hard-samples {{ manifest_path }} \
-  --images-source-dir /path/to/original/images \
-  --dataset-name {{ report.get('endpoint_name', 'hard_samples') }}_retraining \
-  --output-dir runs/{{ workflow_id }}/artifacts/hard_sample_ingestion</pre>
-    <button onclick="navigator.clipboard.writeText(document.getElementById('ingestCmd').innerText)"
-            title="Copy command"
-            style="position:absolute; top:8px; right:8px; background:var(--accent); color:#fff;
-                   border:none; border-radius:4px; padding:4px 9px; font-size:11px; cursor:pointer">
-      Copy
-    </button>
-  </div>
-  <p style="margin:8px 0 0; font-size:12px; color:var(--muted)">
-    Replace <code>--images-source-dir</code> with the directory where the original inference images are stored.
-    The agent stages found images, deduplicates, and writes a <code>dataset_manifest.json</code> ready for the next training run.
-  </p>
-</div>
-{% endif %}
+<div class="obs-stack">
+  <section class="card obs-stack" aria-labelledby="monitoring-action">
+    <div class="obs-head">
+      <h2 id="monitoring-action" class="obs-title">Recommended action</h2>
+      <span class="badge {{ action_class(action) }}">{{ action | replace('_', ' ') }}</span>
+    </div>
+    {% set alerts = report.get('triggered_alerts') or [] %}
+    {% set new_classes = report.get('new_classes_detected') or [] %}
+    {% if status == 'failed' or report.get('success') is sameas false %}
+    <p><strong>Monitoring did not complete.</strong> {{ report.get('message') or 'Check the input predictions and workflow log.' }}</p>
+    {% if report.get('errors') %}<ul>{% for error in report.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
+    {% elif alerts or new_classes %}
+    <ul class="obs-pills">
+      {% for alert in alerts %}<li class="badge badge-failed">{{ alert | replace('_', ' ') }}</li>{% endfor %}
+      {% for name in new_classes %}<li class="badge badge-blocked">New class: {{ name }}</li>{% endfor %}
+    </ul>
+    {% else %}
+    <p class="obs-note">No triggered alerts or new classes were recorded.</p>
+    {% endif %}
+  </section>
 
-{# ── Hard samples table ─────────────────────────────────────────────────────── #}
-<div class="card">
-  <div class="card-title" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px">
-    <span>
-      Hard Samples
-      <span style="font-weight:400; font-size:13px; color:var(--muted)">({{ hard_samples | length }})</span>
-    </span>
+  <section class="card obs-stack" aria-labelledby="monitoring-metrics">
+    <h2 id="monitoring-metrics" class="obs-title">Metrics</h2>
+    <dl class="obs-grid">
+      {{ metric('Predictions', report.get('total_predictions')) }}
+      {{ metric('Hard Samples', hard_samples | length) }}
+      {% set confidence = metrics.get('avg_confidence') %}
+      {{ metric('Average confidence', "%.3f" | format(confidence) if confidence is number else none) }}
+      {% set latency = metrics.get('p95_latency_ms') %}
+      {{ metric('p95 latency', integer_unit(latency) if latency is number else none, 'ms') }}
+      {% set errors = metrics.get('error_rate') %}
+      {{ metric('Error rate', percent(errors, 2) if errors is number else none) }}
+      {% set drift = metrics.get('drift_score') %}
+      {{ metric('Drift score', "%.3f" | format(drift) if drift is number else none) }}
+      {% set low = metrics.get('low_confidence_ratio') %}
+      {% if low is number %}{{ metric('Low confidence', percent(low)) }}{% endif %}
+    </dl>
+  </section>
+
+  <section class="card obs-stack" aria-labelledby="monitoring-distribution">
+    <h2 id="monitoring-distribution" class="obs-title">Class distribution</h2>
+    {{ distribution(report.get('class_distribution')) }}
+  </section>
+
+  <section class="card obs-stack" aria-labelledby="monitoring-samples">
+    <div class="obs-head">
+      <h2 id="monitoring-samples" class="obs-title">Hard Samples ({{ hard_samples | length }})</h2>
+      <a href="/monitoring/hard-samples" class="table-link">See all runs</a>
+    </div>
     {% if hard_samples %}
-    <input type="text" id="sampleSearch" placeholder="Filter by image ID…"
-           style="padding:5px 10px; border:1px solid var(--border); border-radius:var(--radius); font-size:13px; background:var(--bg); color:var(--text); width:220px"
-           oninput="filterSamples(this.value)">
+    <form class="obs-controls" data-observability-filter="report-samples" hidden>
+      <label class="obs-field" for="sample-search">Filter by image ID
+        <input type="search" id="sample-search" placeholder="Enter part of an image ID">
+      </label>
+      <button type="reset" class="btn btn-secondary btn-sm">Clear filter</button>
+      <span class="obs-note" role="status"></span>
+    </form>
+    <div id="report-samples">{{ sample_table(hard_samples, 'Hard samples detected for this monitoring window', true) }}</div>
+    <details class="obs-detail">
+      <summary>Prepare hard samples for another training run</summary>
+      {% set manifest = report.get('hard_samples_manifest_path') or ('runs/' ~ workflow_id ~ '/artifacts/' ~ step ~ '/hard_samples_manifest.json') %}
+      {{ ingest_command('ingest-command-detail', manifest) }}
+    </details>
+    {% elif status == 'failed' or report.get('success') is sameas false %}
+    <p class="obs-note">Monitoring failed before a hard-sample list was recorded.</p>
+    {% else %}
+    <p class="obs-note">No hard samples detected in this monitoring window.</p>
     {% endif %}
-  </div>
-
-  {% if hard_samples %}
-  <div style="overflow-x:auto; margin-top:4px">
-    <table style="width:100%; border-collapse:collapse; font-size:13px">
-      <thead>
-        <tr style="border-bottom:2px solid var(--border)">
-          <th style="padding:8px 12px; text-align:left; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.4px">Image ID</th>
-          <th style="padding:8px 12px; text-align:left; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.4px">Timestamp</th>
-          <th style="padding:8px 12px; text-align:center; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.4px">Detections</th>
-          <th style="padding:8px 12px; text-align:right; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.4px">Min Confidence</th>
-          <th style="padding:8px 12px; text-align:left; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.4px">Reason</th>
-        </tr>
-      </thead>
-      <tbody id="samplesBody">
-        {% for s in hard_samples %}
-        {% set conf = s.get('min_confidence') %}
-        <tr class="sample-row" data-id="{{ s.get('image_id', '') | lower }}"
-            style="border-bottom:1px solid var(--border)">
-          <td style="padding:8px 12px; font-family:monospace; font-size:12px; color:var(--accent)">
-            {{ s.get('image_id', '—') }}
-          </td>
-          <td style="padding:8px 12px; color:var(--muted)">{{ fmt_dt(s.get('timestamp')) }}</td>
-          <td style="padding:8px 12px; text-align:center">
-            {% set nd = s.get('num_detections', 0) %}
-            <span {% if nd == 0 %}style="color:var(--orange)"{% endif %}>{{ nd }}</span>
-          </td>
-          <td style="padding:8px 12px; text-align:right; font-weight:600;
-                     {% if conf is not none %}{% if conf < 0.3 %}color:var(--red){% elif conf < 0.5 %}color:var(--orange){% endif %}{% endif %}">
-            {{ "%.3f" | format(conf) if conf is not none else '—' }}
-          </td>
-          <td style="padding:8px 12px; color:var(--muted)">{{ s.get('reason', '—') }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  <div id="noResults" style="display:none; padding:16px 12px; color:var(--muted); font-size:13px">
-    No samples match the filter.
-  </div>
-
-  <script>
-  function filterSamples(q) {
-    const lq = q.trim().toLowerCase();
-    let visible = 0;
-    document.querySelectorAll('.sample-row').forEach(r => {
-      const show = !lq || r.dataset.id.includes(lq);
-      r.style.display = show ? '' : 'none';
-      if (show) visible++;
-    });
-    document.getElementById('noResults').style.display = visible ? 'none' : 'block';
-  }
-  </script>
-
-  {% else %}
-  <div class="empty-state" style="padding:32px 0">
-    <div class="empty-icon">✅</div>
-    <p>No hard samples detected in this monitoring window.</p>
-  </div>
-  {% endif %}
+  </section>
 </div>
-
 {% endblock %}
+{% block scripts %}{% include "_observability_scripts.html" %}{% endblock %}
