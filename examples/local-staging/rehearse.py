@@ -46,7 +46,7 @@ FIXTURES = {
         "c62d41bf9625777760018bf914d2e6cd472420ccd01706d97a61cb6c82502bd7",
     ),
     IMAGE: (
-        "https://raw.githubusercontent.com/ultralytics/assets/main/im/bus.jpg",
+        "https://raw.githubusercontent.com/ultralytics/assets/f87be446817321d32d1b6c0d4fec6d0ae1792f71/im/bus.jpg",
         "c02019c4979c191eb739ddd944445ef408dad5679acab6fd520ef9d434bfbc63",
     ),
 }

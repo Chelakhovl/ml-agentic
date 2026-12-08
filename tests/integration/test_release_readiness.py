@@ -104,7 +104,9 @@ def test_verified_computed_candidate_dispatches_once_and_verifies_on_clean_runne
     assert b"checksum mismatch" in bad.stderr
 
 
-@pytest.mark.parametrize("change", ["reject", "dry", "force", "unverified-weights", "no-policy"])
+@pytest.mark.parametrize(
+    "change", ["reject", "dry", "force", "unverified-weights", "no-policy", "changed-policy"]
+)
 def test_non_release_workflow_never_dispatches(run, change):
     runner, inp, client = run
     if change == "dry":
@@ -112,6 +114,9 @@ def test_non_release_workflow_never_dispatches(run, change):
     if change == "no-policy":
         inp = inp.model_copy(update={"steps": [v for v in inp.steps if v != "model_decision"]})
     assert runner.run(inp).status == OrchestratorStatus.PENDING_APPROVAL
+    if change == "changed-policy":
+        path = Path(inp.promotion_policy_path)
+        path.write_text(path.read_text() + "# changed after evaluation\n")
     if change == "unverified-weights":
         best = Path(inp.runs_dir) / inp.workflow_id / "artifacts/training/best.pt"
         best.write_bytes(b"unapproved replacement")

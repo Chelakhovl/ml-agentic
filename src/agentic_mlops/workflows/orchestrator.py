@@ -128,6 +128,7 @@ from agentic_mlops.tools.risk_scorer import ModelRiskScorer
 from agentic_mlops.tools.training_runner import AzureMLTrainingRunner
 from agentic_mlops.workflows.release import (
     build_release_candidate,
+    decision_matches_policy,
     evidence_digest,
     evidence_matches,
     evidence_record,
@@ -1486,7 +1487,15 @@ class OrchestratorWorkflow:
             and evidence_matches(evaluation, "report")
             and weights_sha256 == evidence_digest(weights_path)
         )
-        release_decision_verified = evidence_matches(decision, "evidence")
+        decision_inputs = {
+            "evaluation": evaluation["report_path"],
+            "thresholds": inp.promotion_policy_path,
+            "evaluation_config": inp.evaluation_config_path,
+            "baseline": inp.baseline_report_path or evaluation.get("baseline_report_path"),
+            "operating_point": decision.get("operating_point_report_path")
+            or (inp.operating_point_report_path),
+        }
+        release_decision_verified = decision_matches_policy(decision, decision_inputs)
         agent = HumanApprovalAgent(artifacts_dir=step_dir, **self._mlflow_kwargs())
         result = self._wire_tracer(agent).run_traced(
             ApprovalInput(
@@ -1509,7 +1518,9 @@ class OrchestratorWorkflow:
             and weights_sha256 == evidence_digest(weights_path)
         )
         decision_bound = bool(
-            bound and release_decision_verified and evidence_matches(decision, "evidence")
+            bound
+            and release_decision_verified
+            and decision_matches_policy(decision, decision_inputs)
         )
         approval_record = (
             evidence_record(

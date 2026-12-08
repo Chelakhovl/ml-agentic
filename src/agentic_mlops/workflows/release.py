@@ -34,6 +34,16 @@ def frozen_inputs(paths: dict[str, str | None]) -> dict[str, str | None] | None:
     return digests if all(not path or digests[name] for name, path in paths.items()) else None
 
 
+def decision_matches_policy(decision: dict, policy_paths: dict[str, str | None]) -> bool:
+    if not evidence_matches(decision, "evidence"):
+        return False
+    try:
+        report = json.loads(Path(decision["evidence_path"]).read_text(encoding="utf-8"))
+        return report["policy_inputs_sha256"] == frozen_inputs(policy_paths)
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
 def build_release_candidate(state: dict) -> ReleaseCandidate | None:
     if state.get("dry_run") is not False:
         return None
