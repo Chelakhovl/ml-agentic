@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 
 import pytest
 import yaml
@@ -25,8 +26,8 @@ def _check_page(response, status, title):
     assert response.headers["cache-control"] == "no-store"
     assert "Accept" in response.headers["vary"]
     assert f'<h1 id="error-title">{title}</h1>' in response.text
-    assert '<main aria-labelledby="error-title">' in response.text
-    assert '<nav aria-label="Recovery links">' in response.text
+    assert re.search(r'<main\b[^>]*aria-labelledby="error-title"', response.text)
+    assert re.search(r'<nav\b[^>]*aria-label="Recovery links"', response.text)
     assert 'href="http://testserver/"' in response.text
 
 

@@ -352,7 +352,7 @@
         <button type="button" class="icon-btn" id="darkToggle" aria-label="Dark theme" aria-pressed="false" title="Switch theme">{{ icon("theme") }}</button>
       </div>
     </header>
-    <main class="main" id="main-content" tabindex="-1">
+    <main class="main" id="main-content" tabindex="-1"{% if section == "Recovery" %} aria-labelledby="error-title"{% endif %}>
       {% if flash %}
       {% set tone = flash_kind if flash_kind in ["info", "success", "warning", "error"] else "info" %}
       <div class="alert alert-{{ tone }}" role="{{ 'alert' if tone == 'error' else 'status' }}">{{ flash | replace('+', ' ') | replace('%27', "'") }}</div>
