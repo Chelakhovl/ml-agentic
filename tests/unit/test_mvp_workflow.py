@@ -293,7 +293,7 @@ def _make_azure_config_yaml(tmp_path: Path) -> Path:
 
 def test_azure_training_runner_missing_config_fails_fast(tmp_path: Path) -> None:
     workflow, inp, out_dir = _make_workflow(tmp_path)
-    inp = inp.model_copy(update={"training_runner": "azure-ml"})
+    inp = inp.model_copy(update={"training_runner": "azure-ml", "dry_run": False})
 
     result = workflow.run(inp)
 
@@ -304,7 +304,7 @@ def test_azure_training_runner_missing_config_fails_fast(tmp_path: Path) -> None
 
 def test_azure_evaluation_runner_missing_config_fails_fast(tmp_path: Path) -> None:
     workflow, inp, out_dir = _make_workflow(tmp_path)
-    inp = inp.model_copy(update={"evaluation_runner": "azure-ml"})
+    inp = inp.model_copy(update={"evaluation_runner": "azure-ml", "dry_run": False})
 
     result = workflow.run(inp)
 

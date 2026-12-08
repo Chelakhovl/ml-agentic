@@ -464,16 +464,14 @@ def show_state(
             color = _STATUS_COLOR.get(snap.status, "white")
             started = (snap.started_at or "")[:16].replace("T", " ")
             console.print(
-                f"    [{color}]{snap.status:<20}[/{color}]  " f"{wid:<30}  [dim]{started}[/dim]"
+                f"    [{color}]{snap.status:<20}[/{color}]  {wid:<30}  [dim]{started}[/dim]"
             )
         console.print()
         return
 
     snap = inspector.inspect(runs_dir, workflow_id, max_audit_events=audit_lines)
     if snap is None:
-        console.print(
-            f"[red]No state file found for workflow '{workflow_id}' " f"in {runs_dir}.[/red]"
-        )
+        console.print(f"[red]No state file found for workflow '{workflow_id}' in {runs_dir}.[/red]")
         raise typer.Exit(code=1)
 
     _STATUS_COLOR = {
@@ -731,7 +729,7 @@ def tag_run(
     workflow_id: str = typer.Argument(..., help="Workflow ID to tag"),
     tags: list[str] = typer.Argument(
         None,
-        help="Tags as key=value pairs (e.g. env=prod version=2). " "Omit to show current tags.",
+        help="Tags as key=value pairs (e.g. env=prod version=2). Omit to show current tags.",
     ),
     remove: list[str] = typer.Option(
         None,
@@ -927,8 +925,8 @@ def cost_report(
         None,
         "--pricing-config",
         help=(
-            "YAML file with ComputePricing config (rates: {instance_type: usd/hr}). "
-            "Uses built-in Azure ML default rates when omitted."
+            "YAML with operator-supplied rates by recorded compute type and currency. "
+            "Unconfigured Azure rates are unknown."
         ),
     ),
     output_file: str = typer.Option(
@@ -943,13 +941,12 @@ def cost_report(
     """Estimate the compute cost of a completed workflow run.
 
     Reads training/evaluation timing from the workflow's state.json and outputs a
-    cost summary.  Rates default to built-in Azure ML pricing; override with
-    --pricing-config.
+    compute-only estimate. Supply rates with --pricing-config; this is not an Azure bill.
     """
     import json as _json
 
     from agentic_mlops.contracts.cost import ComputePricing
-    from agentic_mlops.tools.cost_tracker import CostTracker
+    from agentic_mlops.tools.cost_tracker import CostTracker, record_tracked_job
 
     workflow_dir = Path(runs_dir) / workflow_id
     state_path = workflow_dir / "state.json"
@@ -970,27 +967,10 @@ def cost_report(
 
     tracker = CostTracker(pricing)
 
-    # Record training cost
-    training = step_outputs.get("training")
-    if training and not training.get("skipped"):
-        tracker.record(
-            step="training",
-            runner=state.get("training_runner") or "unknown",
-            compute_type=training.get("compute_type") or "unknown",
-            started_at=training.get("started_at"),
-            completed_at=training.get("completed_at"),
-        )
-
-    # Record evaluation cost
-    evaluation = step_outputs.get("evaluation")
-    if evaluation and not evaluation.get("skipped"):
-        tracker.record(
-            step="evaluation",
-            runner=state.get("evaluation_runner") or "unknown",
-            compute_type=evaluation.get("compute_type") or "unknown",
-            started_at=evaluation.get("started_at"),
-            completed_at=evaluation.get("completed_at"),
-        )
+    for step in ("training", "evaluation"):
+        output = step_outputs.get(step)
+        if isinstance(output, dict):
+            record_tracked_job(tracker, step, output)
 
     summary = tracker.summary(workflow_id)
 
@@ -1007,21 +987,25 @@ def cost_report(
         emit_json(_json.dumps(summary.model_dump(), indent=2))
         return
 
-    # Print table
-    console.print(f"\n[bold]Cost Report — Workflow:[/bold] {workflow_id}")
-    console.print(f"  Currency : {summary.currency}")
-    console.print(f"  Steps    : {len(summary.entries)}")
+    console.print(f"\n[bold]Compute estimate (not billed spend):[/bold] {workflow_id}")
+    console.print(f"  Steps tracked: {len(summary.entries)}, unknown: {summary.unknown_entries}")
     for entry in summary.entries:
         dur = f"{entry.duration_seconds:.0f}s" if entry.duration_seconds is not None else "—"
+        amount = (
+            f"{entry.estimated_cost:.4f} {entry.currency}"
+            if entry.estimated_cost is not None
+            else f"Unknown ({entry.estimate_reason})"
+        )
         console.print(
             f"  {entry.step:20s}  runner={entry.runner:18s}  "
-            f"compute={entry.compute_type:22s}  "
-            f"duration={dur:8s}  "
-            f"cost={entry.estimated_cost:.4f} {entry.currency}"
+            f"compute={entry.compute_type:22s}  duration={dur:8s}  estimate={amount}"
         )
-    console.print(
-        f"\n  [bold]Total estimated cost:[/bold] {summary.total_cost:.4f} {summary.currency}"
-    )
+    if summary.total_cost is None:
+        console.print("  Complete estimate unavailable")
+        if summary.known_subtotal is not None:
+            console.print(f"  Known subtotal: {summary.known_subtotal:.4f} {summary.currency}")
+    else:
+        console.print(f"  Total tracked estimate: {summary.total_cost:.4f} {summary.currency}")
     console.print(f"\n  Report written to: {out_path}")
 
 

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_observability_macros.html" import money %}
 {% block title %}{{ state.workflow_id }} — MLOps{% endblock %}
 
 {% block content %}
@@ -313,7 +314,7 @@
   <div class="card-title" style="display:flex; justify-content:space-between; align-items:center">
     <span>Compute Cost Estimate</span>
     <span class="mono" style="font-size:15px; color:var(--text); font-weight:700">
-      ${{ "%.4f" | format(cr.get('total_cost_usd', 0)) }}
+      {{ money(cr.get('total_cost'), cr.get('currency', 'USD')) }}
     </span>
   </div>
   {% if cr.get('entries') %}
@@ -325,7 +326,7 @@
         <th>Runner</th>
         <th>Compute</th>
         <th style="text-align:right">Duration (min)</th>
-        <th style="text-align:right">Cost (USD)</th>
+        <th style="text-align:right">Compute estimate</th>
       </tr>
     </thead>
     <tbody>
@@ -334,8 +335,8 @@
       <td class="mono">{{ e.step }}</td>
       <td class="muted">{{ e.runner or '—' }}</td>
       <td class="muted">{{ e.compute_type or '—' }}</td>
-      <td class="mono" style="text-align:right">{{ "%.1f" | format((e.duration_seconds or 0) / 60) }}</td>
-      <td class="mono" style="text-align:right">${{ "%.4f" | format(e.cost_usd or 0) }}</td>
+      <td class="mono" style="text-align:right">{{ "%.1f" | format(e.duration_seconds / 60) if e.duration_seconds is number else 'Not recorded' }}</td>
+      <td class="mono" style="text-align:right">{{ money(e.get('estimated_cost'), cr.get('currency', 'USD')) }}</td>
     </tr>
     {% endfor %}
     </tbody>

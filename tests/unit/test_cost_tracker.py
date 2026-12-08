@@ -50,29 +50,27 @@ def test_parse_duration_invalid_strings():
     assert _parse_duration("not-a-date", _ts(10)) is None
 
 
-def test_parse_duration_negative_clamped_to_zero():
-    # end before start → clamp to 0
-    assert _parse_duration(_ts(100), _ts(0)) == pytest.approx(0.0)
+def test_parse_duration_negative_is_unknown():
+    assert _parse_duration(_ts(100), _ts(0)) is None
 
 
 # ── ComputePricing ────────────────────────────────────────────────────────────
 
 
-def test_pricing_default_has_gpu_types():
+def _pricing() -> ComputePricing:
+    return ComputePricing(rates={"Standard_DS3_v2": 0.27, "Standard_NC6s_v3": 3.06})
+
+
+def test_pricing_has_no_unverified_default_rates():
     p = ComputePricing()
-    assert p.rate_for("Standard_NC6s_v3") == pytest.approx(3.06)
-    assert p.rate_for("Standard_DS3_v2") == pytest.approx(0.27)
+    assert p.rate_for("Standard_NC6s_v3") is None
+    assert p.rate_for("some-custom-cluster") is None
 
 
-def test_pricing_local_is_zero():
-    p = ComputePricing()
-    assert p.rate_for("local") == 0.0
-    assert p.rate_for("fake") == 0.0
-
-
-def test_pricing_unknown_is_zero():
-    p = ComputePricing()
-    assert p.rate_for("some-custom-cluster") == 0.0
+@pytest.mark.parametrize("rate", [-1, float("nan"), float("inf")])
+def test_pricing_rejects_invalid_rates(rate: float):
+    with pytest.raises(ValueError):
+        ComputePricing(rates={"gpu-cluster": rate})
 
 
 def test_pricing_custom_rate(tmp_path: Path):
@@ -95,11 +93,12 @@ def test_pricing_from_yaml_overrides_defaults(tmp_path: Path):
 
 
 def test_record_azure_ml_computes_cost():
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     entry = tracker.record(
         "training",
         "azure-ml",
         compute_type="Standard_DS3_v2",
+        instance_count=1,
         started_at=_ts(0),
         completed_at=_ts(3600),  # 1 hour
     )
@@ -113,7 +112,7 @@ def test_record_azure_ml_computes_cost():
 
 
 def test_record_multi_instance_scales_cost():
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     entry = tracker.record(
         "training",
         "azure-ml",
@@ -127,15 +126,15 @@ def test_record_multi_instance_scales_cost():
     assert entry.instance_count == 4
 
 
-def test_record_no_timestamps_gives_zero_cost():
-    tracker = CostTracker(ComputePricing())
+def test_record_no_timestamps_is_unknown():
+    tracker = CostTracker(_pricing())
     entry = tracker.record("training", "azure-ml", compute_type="Standard_NC6s_v3")
     assert entry.duration_seconds is None
-    assert entry.estimated_cost == 0.0
+    assert entry.estimated_cost is None
 
 
 def test_record_fake_runner_zero_cost():
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     entry = tracker.record(
         "training",
         "fake",
@@ -147,7 +146,7 @@ def test_record_fake_runner_zero_cost():
 
 
 def test_record_local_runner_zero_cost():
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     entry = tracker.record(
         "evaluation",
         "local-yolo",
@@ -159,11 +158,12 @@ def test_record_local_runner_zero_cost():
 
 
 def test_record_accumulates_multiple_entries():
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     tracker.record(
         "training",
         "azure-ml",
         compute_type="Standard_DS3_v2",
+        instance_count=1,
         started_at=_ts(0),
         completed_at=_ts(3600),
     )
@@ -171,6 +171,7 @@ def test_record_accumulates_multiple_entries():
         "evaluation",
         "azure-ml",
         compute_type="Standard_DS3_v2",
+        instance_count=1,
         started_at=_ts(0),
         completed_at=_ts(1800),
     )
@@ -178,21 +179,22 @@ def test_record_accumulates_multiple_entries():
 
 
 def test_record_notes_stored():
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     entry = tracker.record("training", "fake", notes="test run")
     assert entry.notes == "test run"
 
 
-def test_record_unknown_compute_type_zero_cost():
-    tracker = CostTracker(ComputePricing())
+def test_record_unknown_compute_type_is_unknown():
+    tracker = CostTracker(_pricing())
     entry = tracker.record(
         "training",
         "azure-ml",
         compute_type="custom-gpu-cluster",
+        instance_count=1,
         started_at=_ts(0),
         completed_at=_ts(3600),
     )
-    assert entry.estimated_cost == 0.0
+    assert entry.estimated_cost is None
 
 
 def test_record_custom_pricing_maps_cluster_name():
@@ -202,6 +204,7 @@ def test_record_custom_pricing_maps_cluster_name():
         "training",
         "azure-ml",
         compute_type="custom-gpu-cluster",
+        instance_count=1,
         started_at=_ts(0),
         completed_at=_ts(3600),
     )
@@ -212,11 +215,12 @@ def test_record_custom_pricing_maps_cluster_name():
 
 
 def test_summary_total_is_sum():
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     tracker.record(
         "training",
         "azure-ml",
         compute_type="Standard_DS3_v2",
+        instance_count=1,
         started_at=_ts(0),
         completed_at=_ts(3600),
     )  # $0.27
@@ -224,6 +228,7 @@ def test_summary_total_is_sum():
         "evaluation",
         "azure-ml",
         compute_type="Standard_DS3_v2",
+        instance_count=1,
         started_at=_ts(0),
         completed_at=_ts(1800),
     )  # $0.135
@@ -234,15 +239,15 @@ def test_summary_total_is_sum():
     assert len(summary.entries) == 2
 
 
-def test_summary_empty_tracker_zero_total():
-    tracker = CostTracker(ComputePricing())
+def test_summary_empty_tracker_unknown_total():
+    tracker = CostTracker(_pricing())
     summary = tracker.summary("wf_empty")
-    assert summary.total_cost == 0.0
+    assert summary.total_cost is None
     assert summary.entries == []
 
 
 def test_summary_has_generated_at():
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     summary = tracker.summary("wf_ts")
     assert summary.generated_at != ""
 
@@ -251,7 +256,7 @@ def test_summary_has_generated_at():
 
 
 def test_write_report_creates_file(tmp_path: Path):
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     tracker.record("training", "fake")
     path = tracker.write_report("wf_001", tmp_path)
     assert path.exists()
@@ -259,11 +264,12 @@ def test_write_report_creates_file(tmp_path: Path):
 
 
 def test_write_report_valid_json(tmp_path: Path):
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     tracker.record(
         "training",
         "azure-ml",
         compute_type="Standard_DS3_v2",
+        instance_count=1,
         started_at=_ts(0),
         completed_at=_ts(3600),
     )
@@ -276,7 +282,7 @@ def test_write_report_valid_json(tmp_path: Path):
 
 def test_write_report_creates_dir_if_missing(tmp_path: Path):
     nested = tmp_path / "a" / "b" / "c"
-    tracker = CostTracker(ComputePricing())
+    tracker = CostTracker(_pricing())
     path = tracker.write_report("wf_001", nested)
     assert path.exists()
 
@@ -317,7 +323,7 @@ def test_fake_summary_zero_cost():
         completed_at=_ts(3600),
     )
     summary = fake.summary("wf_test")
-    assert summary.total_cost == 0.0  # FakeCostTracker never estimates real cost
+    assert summary.total_cost is None  # FakeCostTracker never estimates real cost
 
 
 def test_fake_write_report(tmp_path: Path):
@@ -572,6 +578,8 @@ def test_cost_report_command_custom_pricing(tmp_path: Path):
                 "started_at": _ts(0),
                 "completed_at": _ts(3600),
                 "compute_type": "custom-cluster",
+                "runner": "azure-ml",
+                "instance_count": 1,
             },
         },
     }
@@ -632,7 +640,7 @@ def test_cost_report_command_skipped_step_not_recorded(tmp_path: Path):
     )
     assert result.exit_code == 0
     data = json.loads(out_file.read_text(encoding="utf-8"))
-    assert data["total_cost"] == 0.0
+    assert data["total_cost"] is None
     assert data["entries"] == []
 
 
@@ -666,3 +674,64 @@ def test_cost_report_command_json_format(tmp_path: Path):
     assert data["workflow_id"] == "wf_json_fmt"
     assert "total_cost" in data
     assert isinstance(data["entries"], list)
+
+
+def test_unknown_job_prevents_total_but_preserves_known_subtotal() -> None:
+    tracker = CostTracker(_pricing())
+    tracker.record(
+        "training",
+        "azure-ml",
+        compute_type="Standard_DS3_v2",
+        started_at=_ts(0),
+        completed_at=_ts(3600),
+        instance_count=2,
+    )
+    unknown = tracker.record(
+        "evaluation",
+        "azure-ml",
+        compute_type="Standard_DS3_v2",
+        started_at=_ts(3600),
+        completed_at=_ts(7200),
+    )
+    assert unknown.estimated_cost is None and "instance count" in (unknown.estimate_reason or "")
+    summary = tracker.summary("mixed")
+    assert summary.estimate_only
+    assert summary.total_cost is None
+    assert summary.known_subtotal == pytest.approx(0.54)
+    assert summary.unknown_entries == 1
+
+
+def test_bad_timing_is_not_zero_cost() -> None:
+    assert _parse_duration(_ts(3600), _ts(0)) is None
+    assert _parse_duration("2026-01-01T12:00:00", "2026-01-01T12:01:00") is None
+
+
+def test_dashboard_renders_current_estimates_and_separates_currencies(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from agentic_mlops.web.app import create_app
+
+    for name, currency, rate in [("wf-eur", "EUR", 2.0), ("wf-usd", "USD", 3.25)]:
+        tracker = CostTracker(ComputePricing(currency=currency, rates={"cluster": rate}))
+        tracker.record(
+            "training",
+            "azure-ml",
+            compute_type="cluster",
+            instance_count=1,
+            started_at=_ts(0),
+            completed_at=_ts(3600),
+        )
+        tracker.record(
+            "evaluation",
+            "azure-ml",
+            compute_type="unknown",
+            started_at=_ts(0),
+            completed_at=_ts(3600),
+            instance_count=1,
+        )
+        tracker.write_report(name, tmp_path / name / "artifacts")
+    page = TestClient(create_app(runs_dir=tmp_path)).get("/costs")
+    assert page.status_code == 200
+    assert "2.0000 EUR" in page.text and "$3.2500" in page.text
+    assert "Unknown" in page.text and "unknown cost" in page.text
+    assert "$5.2500" not in page.text

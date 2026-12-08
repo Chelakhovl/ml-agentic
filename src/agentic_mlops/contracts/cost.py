@@ -3,45 +3,23 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated
 
 import yaml
 from pydantic import BaseModel, Field
 
 
 class ComputePricing(BaseModel):
-    """Hourly USD rates keyed by Azure ML instance type or compute cluster name.
+    """Explicit hourly compute estimates by VM size or cluster name.
 
-    Add custom entries to map a cluster name (e.g. "gpu-cluster") to an hourly
-    rate if your cluster's VM size is not listed here.  Keys are matched exactly
-    against the compute_type field of each CostEntry.
+    Rates must match the workflow's recorded compute type. They represent the
+    operator's chosen currency/rate and are not Azure billing data.
     """
 
-    rates: dict[str, float] = Field(
-        default_factory=lambda: {
-            # General purpose (DS series)
-            "Standard_DS2_v2": 0.14,
-            "Standard_DS3_v2": 0.27,
-            "Standard_DS4_v2": 0.54,
-            "Standard_DS12_v2": 0.44,
-            # GPU — NC series (K80)
-            "Standard_NC6": 0.90,
-            "Standard_NC12": 1.80,
-            "Standard_NC24": 3.60,
-            # GPU — NCsv3 series (V100)
-            "Standard_NC6s_v3": 3.06,
-            "Standard_NC12s_v3": 6.12,
-            "Standard_NC24s_v3": 12.24,
-            # GPU — ND series (A100/H100)
-            "Standard_ND40rs_v2": 22.03,
-            # GPU — NV series (inferencing / rendering)
-            "Standard_NV6": 1.14,
-            "Standard_NV12": 2.28,
-            # Local / dry-run — no billable cloud cost
-            "local": 0.0,
-            "fake": 0.0,
-        }
+    rates: dict[str, Annotated[float, Field(ge=0, allow_inf_nan=False)]] = Field(
+        default_factory=dict
     )
-    currency: str = "USD"
+    currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> ComputePricing:
@@ -49,9 +27,9 @@ class ComputePricing(BaseModel):
             data = yaml.safe_load(fh) or {}
         return cls.model_validate(data)
 
-    def rate_for(self, compute_type: str) -> float:
-        """Return the hourly rate; 0.0 for unrecognised compute types."""
-        return self.rates.get(compute_type, 0.0)
+    def rate_for(self, compute_type: str) -> float | None:
+        """Return configured hourly rate, or None when it is unknown."""
+        return self.rates.get(compute_type)
 
 
 class CostEntry(BaseModel):
@@ -62,9 +40,12 @@ class CostEntry(BaseModel):
     runner: str
     # Azure ML instance type or cluster name, or "local" / "fake" for non-cloud.
     compute_type: str
-    instance_count: int = 1
+    instance_count: int | None = Field(default=None, gt=0)
     duration_seconds: float | None = None
-    estimated_cost: float = 0.0
+    hourly_rate: float | None = None
+    estimated_cost: float | None = None
+    estimate_status: str = "unknown"
+    estimate_reason: str | None = None
     currency: str = "USD"
     notes: str = ""
 
@@ -73,7 +54,11 @@ class CostSummary(BaseModel):
     """Aggregated cost summary for a workflow run."""
 
     workflow_id: str
-    total_cost: float
+    total_cost: float | None = None
+    known_subtotal: float | None = None
+    unknown_entries: int = 0
+    estimate_only: bool = True
+    coverage: str = "Tracked job compute only; excludes Azure billed usage and other charges."
     currency: str
     entries: list[CostEntry] = Field(default_factory=list)
     generated_at: str = ""

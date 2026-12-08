@@ -33,23 +33,44 @@ class AzureMLClientFactory(Protocol):
         ...
 
 
+def build_azure_credential(config: AzureMLConfig) -> Any:
+    """Honor the selected credential instead of silently choosing a different identity."""
+    try:
+        from azure.identity import (  # noqa: PLC0415
+            AzureCliCredential,
+            DefaultAzureCredential,
+            ManagedIdentityCredential,
+        )
+    except ImportError as exc:
+        raise RuntimeError("Install the Azure extra to use Azure credentials.") from exc
+
+    auth = config.authentication
+    if auth.credential == "azure_cli":
+        return AzureCliCredential()
+    if auth.credential == "managed_identity":
+        return (
+            ManagedIdentityCredential(client_id=auth.managed_identity_client_id)
+            if auth.managed_identity_client_id
+            else ManagedIdentityCredential()
+        )
+    return (
+        DefaultAzureCredential(managed_identity_client_id=auth.managed_identity_client_id)
+        if auth.managed_identity_client_id
+        else DefaultAzureCredential()
+    )
+
+
 class DefaultAzureMLClientFactory:
-    """Creates a real MLClient using DefaultAzureCredential."""
+    """Creates a real MLClient using the configured Azure identity."""
 
     def create(self, config: AzureMLConfig) -> Any:
         try:
             from azure.ai.ml import MLClient  # noqa: PLC0415
-            from azure.identity import DefaultAzureCredential  # noqa: PLC0415
         except ImportError as exc:
             raise RuntimeError(
                 "Azure SDK is not installed. Run: pip install 'agentic-mlops-yolo[azure]'"
             ) from exc
-        try:
-            cred = DefaultAzureCredential()
-        except Exception as exc:
-            raise RuntimeError(
-                "Azure authentication failed. Run 'az login' or set service principal env vars."
-            ) from exc
+        cred = build_azure_credential(config)
         return MLClient(
             credential=cred,
             subscription_id=config.subscription_id,
@@ -98,27 +119,34 @@ class FakeJobsOperations:
         all_outputs: bool = False,
     ) -> None:
         self.downloaded.append((name, output_name, download_path))
-        if all_outputs:
-            # Pipeline job: create both step output dirs
-            train_dir = Path(download_path) / "train_step" / "model_output"
-            train_dir.mkdir(parents=True, exist_ok=True)
-            (train_dir / "best.pt").write_bytes(b"fake-best-pt")
-            (train_dir / "last.pt").write_bytes(b"fake-last-pt")
-            (train_dir / "results.csv").write_text("epoch,train/loss\n1,0.5\n", encoding="utf-8")
-            eval_dir = Path(download_path) / "eval_step" / "eval_output"
-            eval_dir.mkdir(parents=True, exist_ok=True)
-            (eval_dir / "metrics.json").write_text(
-                '{"map50":0.862,"map50_95":0.591,"precision":0.84,"recall":0.79,'
-                '"per_class_metrics":{}}',
-                encoding="utf-8",
-            )
-        else:
-            # Single CommandJob: create the expected artifact files so runner code can find them
-            out_dir = Path(download_path) / output_name
-            out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / "best.pt").write_bytes(b"fake-best-pt")
-            (out_dir / "last.pt").write_bytes(b"fake-last-pt")
-            (out_dir / "results.csv").write_text("epoch,train/loss\n1,0.5\n", encoding="utf-8")
+        import json
+        from hashlib import sha256
+
+        root = Path(download_path) / "named-outputs" / output_name
+        root.mkdir(parents=True, exist_ok=True)
+        weights = b"fake-best-pt"
+        (root / "best.pt").write_bytes(weights)
+        (root / "last.pt").write_bytes(b"fake-last-pt")
+        (root / "results.csv").write_text("epoch,train/loss\n1,0.5\n", encoding="utf-8")
+        (root / "metrics.json").write_text(
+            '{"map50":0.862,"map50_95":0.591,"precision":0.84,"recall":0.79,'
+            '"per_class_metrics":{}}',
+            encoding="utf-8",
+        )
+        (root / "azure_runtime.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "requested_device": "cpu",
+                    "actual_device": "cpu",
+                    "weights_sha256": sha256(weights).hexdigest(),
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def begin_cancel(self, name: str) -> None:
+        self.cancelled.append(name)
 
     def cancel(self, name: str) -> None:
         self.cancelled.append(name)
@@ -127,9 +155,10 @@ class FakeJobsOperations:
 class _FakeRegisteredModel:
     """Minimal stub returned by FakeModelsOperations.create_or_update."""
 
-    def __init__(self, name: str, version: str) -> None:
+    def __init__(self, name: str, version: str, tags: dict[str, str] | None = None) -> None:
         self.name = name
         self.version = version
+        self.tags = tags or {}
         self.id = (
             "azureml://subscriptions/fake/resourceGroups/fake/workspaces/fake"
             f"/models/{name}/versions/{version}"
@@ -142,21 +171,34 @@ class FakeModelsOperations:
     def __init__(self) -> None:
         self.created: list[Any] = []
         self._next_version: dict[str, int] = {}
+        self._registered: dict[tuple[str, str], _FakeRegisteredModel] = {}
+
+    def get(self, name: str, version: str) -> _FakeRegisteredModel:
+        if (name, version) not in self._registered:
+            error = RuntimeError("Model version not found.")
+            error.status_code = 404
+            raise error
+        return self._registered[name, version]
 
     def create_or_update(self, model: Any) -> _FakeRegisteredModel:
         name = model.name
         version = self._next_version.get(name, 0) + 1
         self._next_version[name] = version
+        explicit_version = getattr(model, "version", None)
+        version_string = str(explicit_version if explicit_version is not None else version)
         self.created.append(model)
-        return _FakeRegisteredModel(name=name, version=str(version))
+        registered = _FakeRegisteredModel(name, version_string, getattr(model, "tags", None))
+        self._registered[name, version_string] = registered
+        return registered
 
 
 class _FakeRegisteredDataAsset:
     """Minimal stub returned by FakeDataOperations.create_or_update."""
 
-    def __init__(self, name: str, version: str) -> None:
+    def __init__(self, name: str, version: str, tags: dict[str, str] | None = None) -> None:
         self.name = name
         self.version = version
+        self.tags = tags or {}
         self.id = (
             "azureml://subscriptions/fake/resourceGroups/fake/workspaces/fake"
             f"/data/{name}/versions/{version}"
@@ -175,7 +217,9 @@ class FakeDataOperations:
         version = self._next_version.get(name, 0) + 1
         self._next_version[name] = version
         self.created.append(data)
-        return _FakeRegisteredDataAsset(name=name, version=str(version))
+        return _FakeRegisteredDataAsset(
+            name=name, version=str(version), tags=getattr(data, "tags", None)
+        )
 
 
 class _FakePoller:

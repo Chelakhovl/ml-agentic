@@ -20,9 +20,9 @@ Coverage matrix:
     10.  Raises RuntimeError with install hint when azure-monitor-query absent
     11.  SUCCESS status: records returned, no warnings
     12.  KQL contains endpoint_name and window in seconds
-    13.  PARTIAL status: records returned + warning added
-    14.  FAILURE status: empty records + warning added
-    15.  Query exception: empty records + warning added
+    13.  PARTIAL status: reports failure rather than using partial data
+    14.  FAILURE status: reports failure
+    15.  Query exception: reports failure without request secrets
 
     ModelMonitor with injected client
     16.  Injected FakeInferenceLogClient used regardless of source field
@@ -52,6 +52,7 @@ import pytest
 
 from agentic_mlops.integrations.appinsights_log_client import (
     FakeInferenceLogClient,
+    InferenceLogError,
     LocalFileLogClient,
     _normalise_detection,
     _rows_to_records,
@@ -113,13 +114,8 @@ def _build_fake_azure_modules(
         col_names = ["log_timestamp", "image_id", "latency_ms", "is_error", "detections_json"]
 
     # Build fake LogsTable
-    col_mocks = []
-    for name in col_names:
-        c = MagicMock()
-        c.name = name
-        col_mocks.append(c)
     table_mock = MagicMock()
-    table_mock.columns = col_mocks
+    table_mock.columns = col_names
     table_mock.rows = table_data
 
     # Build fake response
@@ -214,13 +210,8 @@ class TestFakeInferenceLogClient:
 
 class TestRowsToRecords:
     def _make_table(self, rows: list[tuple], col_names: list[str]) -> MagicMock:
-        col_mocks = []
-        for name in col_names:
-            c = MagicMock()
-            c.name = name
-            col_mocks.append(c)
         t = MagicMock()
-        t.columns = col_mocks
+        t.columns = col_names
         t.rows = rows
         return t
 
@@ -241,13 +232,13 @@ class TestRowsToRecords:
         assert records[0]["detections"][0]["class"] == "2"
         assert records[0]["detections"][0]["confidence"] == pytest.approx(0.8)
 
-    def test_invalid_detections_json_becomes_empty_list(self) -> None:
+    def test_invalid_detections_json_is_rejected(self) -> None:
         table = self._make_table(
-            rows=[("ts", "img.jpg", 5.0, False, "not_json")],
+            rows=[("2026-07-10T00:00:00Z", "img.jpg", 5.0, False, "not_json")],
             col_names=["log_timestamp", "image_id", "latency_ms", "is_error", "detections_json"],
         )
-        records = _rows_to_records(table)
-        assert records[0]["detections"] == []
+        with pytest.raises(InferenceLogError, match="malformed inference telemetry"):
+            _rows_to_records(table)
 
     def test_normalise_prefers_class_over_class_id(self) -> None:
         d = {"class": "scratch", "class_id": 0, "confidence": 0.7}
@@ -280,6 +271,11 @@ class TestApplicationInsightsLogClient:
                 workspace_id=workspace_id,
                 endpoint_name=endpoint_name,
                 window_seconds=window_seconds,
+                app_insights_resource_id=(
+                    "/subscriptions/test/resourceGroups/test/providers/microsoft.insights/components/app"
+                ),
+                deployment_name="blue",
+                model_version="9",
             )
         # keep reference so fetch_records can import LogsQueryStatus
         ai_client._test_query_module = fq
@@ -294,7 +290,12 @@ class TestApplicationInsightsLogClient:
         with patch.dict(sys.modules, {"azure.monitor.query": None}):  # type: ignore[dict-item]
             with pytest.raises(RuntimeError, match="azure-monitor-query"):
                 ApplicationInsightsLogClient(
-                    workspace_id="ws", endpoint_name="ep", window_seconds=3600
+                    workspace_id="ws",
+                    endpoint_name="ep",
+                    window_seconds=3600,
+                    app_insights_resource_id="app-resource-id",
+                    deployment_name="blue",
+                    model_version="9",
                 )
 
     def test_success_status_returns_records_no_warnings(self) -> None:
@@ -318,26 +319,54 @@ class TestApplicationInsightsLogClient:
         assert "factory-ep" in kql
         assert "7200s" in kql
 
-    def test_partial_status_returns_partial_data_and_warning(self) -> None:
-        ai_client, fq, _ = self._build_client(status=_FakeLogStatus.PARTIAL)
+    @pytest.mark.parametrize("status", [_FakeLogStatus.PARTIAL, _FakeLogStatus.FAILURE])
+    def test_non_success_status_blocks_metrics(self, status: str) -> None:
+        ai_client, fq, _ = self._build_client(status=status)
         with patch.dict(sys.modules, {"azure.monitor.query": fq}):
-            records, warnings = ai_client.fetch_records()
-        assert len(records) == 1
-        assert any("PARTIAL" in w for w in warnings)
+            with pytest.raises(InferenceLogError, match=status):
+                ai_client.fetch_records()
 
-    def test_failure_status_returns_empty_and_warning(self) -> None:
-        ai_client, fq, _ = self._build_client(status=_FakeLogStatus.FAILURE)
-        with patch.dict(sys.modules, {"azure.monitor.query": fq}):
-            records, warnings = ai_client.fetch_records()
-        assert records == []
-        assert any("FAILURE" in w for w in warnings)
-
-    def test_query_exception_returns_empty_and_warning(self) -> None:
+    def test_query_exception_redacts_request_details(self) -> None:
         ai_client, fq, _ = self._build_client(raise_on_query=RuntimeError("network error"))
         with patch.dict(sys.modules, {"azure.monitor.query": fq}):
-            records, warnings = ai_client.fetch_records()
-        assert records == []
-        assert any("network error" in w for w in warnings)
+            with pytest.raises(InferenceLogError, match="query failed") as exc:
+                ai_client.fetch_records()
+        assert "network error" not in str(exc.value)
+
+    def test_kql_scopes_all_dimensions_and_escapes_inputs(self) -> None:
+        ai_client, fq, mock = self._build_client(endpoint_name='quote"\n | take 1')
+        with patch.dict(sys.modules, {"azure.monitor.query": fq}):
+            ai_client.fetch_records()
+        kwargs = mock.query_workspace.call_args.kwargs
+        kql = kwargs["query"]
+        assert kwargs["workspace_id"] == "ws-id-123"
+        assert "AppTraces" in kql and 'Message == "inference_record"' in kql
+        assert "TimeGenerated" in kql and '_ResourceId =~ "/subscriptions/test/' in kql
+        assert 'Properties.deployment_name) == "blue"' in kql
+        assert 'Properties.model_version) == "9"' in kql
+        assert json.dumps('quote"\n | take 1') in kql
+
+    def test_sdk_logstable_with_string_columns(self) -> None:
+        from datetime import UTC, datetime
+
+        azure_query = pytest.importorskip("azure.monitor.query")
+        ts = datetime(2026, 12, 1, 12, tzinfo=UTC)
+        column_names = ["log_timestamp", "image_id", "latency_ms", "is_error", "detections_json"]
+        table = azure_query.LogsTable(
+            name="PrimaryResult",
+            columns=column_names,
+            columns_types=["datetime", "string", "real", "bool", "string"],
+            rows=[(ts, "img", 15.0, False, '[{"class_id":0,"confidence":0.9}]')],
+        )
+        assert _rows_to_records(table) == [
+            {
+                "timestamp": ts.isoformat(),
+                "image_id": "img",
+                "latency_ms": 15.0,
+                "error": False,
+                "detections": [{"class": "0", "confidence": 0.9}],
+            }
+        ]
 
 
 # ── 16-19. ModelMonitor with injected client ─────────────────────────────────────
@@ -510,3 +539,44 @@ class TestCLIMonitorExtensions:
         )
         assert result.exit_code == 0, result.output
         assert "COMPLETED" in result.output
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_azure_monitor_cli_reports_failure_in_json(partial: bool, tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from agentic_mlops.cli.main import app
+
+    fq, fi, _ = _build_fake_azure_modules(
+        status=_FakeLogStatus.PARTIAL if partial else _FakeLogStatus.SUCCESS,
+        raise_on_query=None if partial else RuntimeError("sensitive diagnostic"),
+    )
+    with patch.dict(sys.modules, {"azure.monitor.query": fq, "azure.identity": fi}):
+        result = CliRunner().invoke(
+            app,
+            [
+                "monitor",
+                "--source",
+                "azure-monitor",
+                "--endpoint-name",
+                "endpoint",
+                "--app-insights-workspace-id",
+                "workspace",
+                "--model-version",
+                "9",
+                "--deployment-name",
+                "blue",
+                "--app-insights-resource-id",
+                "component",
+                "--output-dir",
+                str(tmp_path),
+                "--format",
+                "json",
+            ],
+        )
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert not payload["success"]
+    assert "PARTIAL" in payload["message"] if partial else "query failed" in payload["message"]
+    assert "sensitive diagnostic" not in result.stdout
+    assert not (tmp_path / "hard_samples_manifest.json").exists()

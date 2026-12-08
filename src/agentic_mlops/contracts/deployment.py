@@ -64,7 +64,10 @@ class DeploymentInput(BaseModel):
     # group, workspace, instance type/count) comes from an externally-injected
     # AzureMLConfig, same pattern as AzureMLModelRegistryClient.
     azure_model_name: str | None = None
-    azure_model_version: int | None = None
+    azure_model_version: int | str | None = None
+    # SHA-256 of trusted registered weights and operator-provided golden HTTP request.
+    expected_weights_sha256: str | None = None
+    azure_probe_path: str | None = None
 
     # ── backend="docker" / "aks" ─────────────────────────────────────────────
     # DockerConfig and AksConfig are injected as objects by the CLI rather than

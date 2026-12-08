@@ -2,7 +2,7 @@
 
 Two log sources are supported:
   "local"         — reads a local JSON-Lines predictions log (original behaviour)
-  "azure_monitor" — queries the Application Insights traces table via
+  "azure_monitor" — queries the Log Analytics AppTraces table via
                     ApplicationInsightsLogClient (azure-monitor-query SDK)
 """
 
@@ -52,8 +52,10 @@ class MonitoringInput(BaseModel):
     #    "detections": [{"class": "scratch", "confidence": 0.91}, ...]}
     predictions_log_path: str = ""
 
-    # Required when source="azure_monitor": App Insights Application ID (GUID).
+    # Azure source requires workspace and component IDs plus exact model/deployment scope.
     app_insights_workspace_id: str | None = None
+    app_insights_resource_id: str | None = None
+    deployment_name: str | None = None
 
     # e.g. "24h", "7d", "30m" — window ends at the latest timestamp in the log
     # (not wall-clock now), so results stay deterministic for a fixed log file.
@@ -84,6 +86,7 @@ class HardSample(BaseModel):
 class MonitoringOutput(ToolResult):
     status: MonitoringStatus = MonitoringStatus.FAILED
     endpoint_name: str | None = None
+    deployment_name: str | None = None
     model_version: str | None = None
     window_start: str | None = None
     window_end: str | None = None

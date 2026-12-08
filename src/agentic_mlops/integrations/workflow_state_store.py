@@ -27,9 +27,9 @@ their state writes.
 * ``LocalStateBackend`` — lockfile in the workflow directory (``workflow.lock``).
   Uses ``O_CREAT | O_EXCL`` for atomic creation and checks whether the PID in
   a stale lockfile is still alive.
-* ``AzureBlobStateBackend`` — creates a lock blob (``workflow.lock``) using
-  ``upload_blob(overwrite=False)``; treats blobs older than ``2 × timeout``
-  seconds as stale.
+* ``AzureBlobStateBackend`` — acquires finite server leases on both data blobs.
+  A heartbeat renews them and each write carries the corresponding lease ID,
+  preventing a former owner from writing after its lease expires.
 
 ``save_state`` in ``LocalStateBackend`` writes atomically via a ``.tmp``
 file + ``os.replace()``.
@@ -39,10 +39,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import sys
+import threading
 import time
 from collections.abc import Iterator
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -66,8 +70,12 @@ class SchemaVersionError(RuntimeError):
     """Raised when a state.json was written by an incompatible code version."""
 
 
-class WorkflowLockError(RuntimeError):
-    """Raised when the workflow lock cannot be acquired within the timeout."""
+class StateBackendError(RuntimeError):
+    """The shared state or audit store could not safely complete an operation."""
+
+
+class WorkflowLockError(StateBackendError):
+    """A workflow lease could not be acquired or was lost."""
 
 
 class CorruptedStateError(RuntimeError):
@@ -77,6 +85,13 @@ class CorruptedStateError(RuntimeError):
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _decode_state(data: str | bytes) -> dict[str, Any]:
+    state = json.loads(data)
+    if not isinstance(state, dict):
+        raise ValueError("Workflow state must be a JSON object.")
+    return state
 
 
 def _pid_alive(pid: int) -> bool:
@@ -162,9 +177,11 @@ class LocalStateBackend(StateBackend):
 
     def read(self, workflow_id: str) -> dict[str, Any] | None:
         path = self.state_path(workflow_id)
-        if not path.exists():
+        try:
+            data = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        return _decode_state(data)
 
     def write(self, workflow_id: str, state: dict[str, Any]) -> None:
         wdir = self.workflow_dir(workflow_id)
@@ -187,9 +204,7 @@ class LocalStateBackend(StateBackend):
         if not self._runs_dir.exists():
             return []
         return sorted(
-            d.name
-            for d in self._runs_dir.iterdir()
-            if d.is_dir() and (d / "state.json").exists()
+            d.name for d in self._runs_dir.iterdir() if d.is_dir() and (d / "state.json").exists()
         )
 
     @contextlib.contextmanager
@@ -239,25 +254,51 @@ class LocalStateBackend(StateBackend):
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _BlobLeases:
+    state: Any
+    audit: Any
+    lost: threading.Event
+
+
+_BLOB_LEASE_SECONDS = 60
+_BLOB_RENEW_SECONDS = 15
+_EMPTY_STATE = b'{"_agentic_mlops_uninitialized":true}'
+_EMPTY_META = "agentic_mlops_uninitialized"
+_CREATE_CONFLICTS = {"BlobAlreadyExists", "ConditionNotMet", "LeaseIdMissing"}
+_LEASE_BUSY = {"LeaseAlreadyPresent", "LeaseIsBreakingAndCannotBeAcquired"}
+_LEASE_INVALID = {
+    "LeaseIdMissing",
+    "LeaseLost",
+    "LeaseNotPresentWithBlobOperation",
+    "LeaseIdMismatchWithBlobOperation",
+}
+
+
+def _azure_code(exc: Exception) -> str:
+    code = getattr(exc, "error_code", "")
+    return getattr(code, "value", code) or ""
+
+
 class AzureBlobStateBackend(StateBackend):
-    """Azure Blob Storage backend — state.json + audit_log.jsonl in a blob container.
+    """Azure Blob state and fenced append-only audit for a single workflow owner.
 
-    ``connection_string`` is the Azure Storage account connection string (or
-    pass ``account_url`` + a ``DefaultAzureCredential`` by subclassing).
-    ``container_name`` is created on first use if it doesn't exist.
-
-    Locking uses a dedicated lock blob (``<workflow_id>/workflow.lock``)
-    created with ``overwrite=False`` so creation is effectively atomic; blobs
-    older than ``2 × timeout`` seconds are treated as stale.
-
-    Audit log appends use Azure Append Blobs so each call is an atomic server-
-    side append — no download-modify-upload race.
-
-    Requires: ``pip install 'agentic-mlops[azure]'``
+    Requires `agentic-mlops[azure]`. Existing audit block blobs are rejected,
+    not silently converted or replaced; such historical logs must be preserved
+    and explicitly migrated by the storage administrator before resuming.
     """
 
-    def __init__(self, connection_string: str, container_name: str) -> None:
+    def __init__(
+        self,
+        connection_string: str | None = None,
+        container_name: str = "",
+        *,
+        account_url: str | None = None,
+        credential: Any = None,
+    ) -> None:
         try:
+            from azure.core import MatchConditions  # noqa: PLC0415
+            from azure.core.exceptions import AzureError  # noqa: PLC0415
             from azure.storage.blob import BlobServiceClient  # noqa: PLC0415
         except ImportError as exc:
             raise ImportError(
@@ -265,106 +306,210 @@ class AzureBlobStateBackend(StateBackend):
                 "Install it with: pip install 'agentic-mlops[azure]'"
             ) from exc
 
+        if (
+            not container_name
+            or (not connection_string and (not account_url or credential is None))
+            or (connection_string and (account_url or credential is not None))
+        ):
+            raise ValueError(
+                "Provide a state container and exactly one Azure Blob credential configuration."
+            )
+        self._error = AzureError
+        self._if_missing = MatchConditions.IfMissing
         self._container_name = container_name
-        self._svc: Any = BlobServiceClient.from_connection_string(connection_string)
-        # Best-effort container creation — ignore "already exists" errors.
+        self._active: ContextVar[dict[str, _BlobLeases]] = ContextVar(
+            "azure_state_leases", default={}
+        )
+        # Do not automatically retry an append or lock acquisition after an
+        # ambiguous response. Recovery is explicit rather than replaying writes.
+        options = {"connection_timeout": 5, "read_timeout": 10, "retry_total": 0}
         try:
-            self._svc.create_container(container_name)
-        except Exception:  # ResourceExistsError or any auth/network issue
-            pass
+            if connection_string:
+                self._svc: Any = BlobServiceClient.from_connection_string(
+                    connection_string, **options
+                )
+            else:
+                self._svc = BlobServiceClient(account_url, credential=credential, **options)
+            self._container = self._svc.get_container_client(container_name)
+            try:
+                self._container.get_container_properties()
+            except AzureError as exc:
+                if _azure_code(exc) != "ContainerNotFound":
+                    raise
+                try:
+                    self._svc.create_container(container_name)
+                except AzureError as create_exc:
+                    if _azure_code(create_exc) != "ContainerAlreadyExists":
+                        raise
+        except (AzureError, ValueError) as exc:
+            raise StateBackendError(
+                "Cannot initialize the Azure workflow state container."
+            ) from exc
 
-    def _blob_client(self, blob_name: str) -> Any:
-        return self._svc.get_blob_client(container=self._container_name, blob=blob_name)
+    def _blob_client(self, workflow_id: str, filename: str) -> Any:
+        return self._svc.get_blob_client(
+            container=self._container_name, blob=f"{workflow_id}/{filename}"
+        )
 
-    def _state_blob(self, workflow_id: str) -> str:
-        return f"{workflow_id}/state.json"
+    def _initialize_blob(self, blob: Any, *, audit: bool) -> None:
+        try:
+            props = blob.get_blob_properties()
+        except self._error as exc:
+            if _azure_code(exc) != "BlobNotFound":
+                raise
+            try:
+                if audit:
+                    blob.create_append_blob(match_condition=self._if_missing)
+                else:
+                    blob.upload_blob(_EMPTY_STATE, overwrite=False, metadata={_EMPTY_META: "1"})
+            except self._error as create_exc:
+                if _azure_code(create_exc) not in _CREATE_CONFLICTS:
+                    raise
+            props = blob.get_blob_properties()
+        expected = "AppendBlob" if audit else "BlockBlob"
+        if props.blob_type != expected:
+            raise StateBackendError(
+                f"Existing Azure {'audit' if audit else 'state'} blob is not a {expected}. "
+                "Preserve it and ask the storage administrator to migrate it."
+            )
 
-    def _audit_blob(self, workflow_id: str) -> str:
-        return f"{workflow_id}/audit_log.jsonl"
+    def _require_lease(self, workflow_id: str) -> _BlobLeases:
+        leases = self._active.get().get(workflow_id)
+        if leases is None or leases.lost.is_set():
+            raise WorkflowLockError(f"No active Azure state lease for workflow '{workflow_id}'.")
+        return leases
 
-    def _lock_blob(self, workflow_id: str) -> str:
-        return f"{workflow_id}/workflow.lock"
-
-    # -- StateBackend implementation ------------------------------------
+    def _write_error(
+        self, exc: Exception, leases: _BlobLeases, workflow_id: str, action: str
+    ) -> StateBackendError:
+        if _azure_code(exc) in _LEASE_INVALID:
+            leases.lost.set()
+            return WorkflowLockError(f"Azure state lease lost for workflow '{workflow_id}'.")
+        return StateBackendError(f"Could not {action} Azure workflow state for '{workflow_id}'.")
 
     def read(self, workflow_id: str) -> dict[str, Any] | None:
         try:
-            data = self._blob_client(self._state_blob(workflow_id)).download_blob().readall()
-            return json.loads(data.decode("utf-8"))
-        except Exception:
+            download = self._blob_client(workflow_id, "state.json").download_blob()
+            data = download.readall()
+        except self._error as exc:
+            if _azure_code(exc) == "BlobNotFound":
+                return None
+            raise StateBackendError(
+                f"Could not read Azure workflow state for '{workflow_id}'."
+            ) from exc
+        metadata = download.properties.metadata or {}
+        if data == _EMPTY_STATE and metadata.get(_EMPTY_META) == "1":
             return None
+        return _decode_state(data)
 
     def write(self, workflow_id: str, state: dict[str, Any]) -> None:
+        leases = self._require_lease(workflow_id)
         data = json.dumps(state, indent=2, ensure_ascii=False, default=str).encode("utf-8")
-        self._blob_client(self._state_blob(workflow_id)).upload_blob(data, overwrite=True)
+        try:
+            self._blob_client(workflow_id, "state.json").upload_blob(
+                data, overwrite=True, lease=leases.state.id, metadata={}
+            )
+        except self._error as exc:
+            raise self._write_error(exc, leases, workflow_id, "write") from exc
 
     def append_audit(self, workflow_id: str, event: dict[str, Any]) -> None:
-        from azure.core.exceptions import ResourceNotFoundError  # noqa: PLC0415
-
+        leases = self._require_lease(workflow_id)
         line = (json.dumps(event, ensure_ascii=False, default=str) + "\n").encode("utf-8")
-        blob = self._blob_client(self._audit_blob(workflow_id))
+        blob = self._blob_client(workflow_id, "audit_log.jsonl")
         try:
-            blob.append_block(line)
-        except (ResourceNotFoundError, Exception):
-            # Blob doesn't exist yet as an append blob — create it first.
-            try:
-                blob.create_append_blob()
-                blob.append_block(line)
-            except Exception:
-                # Last resort: download + overwrite (no concurrent-append safety).
-                try:
-                    existing = blob.download_blob().readall()
-                except Exception:
-                    existing = b""
-                blob.upload_blob(existing + line, overwrite=True)
+            size = blob.get_blob_properties(lease=leases.audit.id).size
+            blob.append_block(line, lease=leases.audit.id, appendpos_condition=size)
+        except self._error as exc:
+            raise self._write_error(exc, leases, workflow_id, "append audit to") from exc
 
     def list_workflows(self) -> list[str]:
         try:
-            cc = self._svc.get_container_client(self._container_name)
             ids: set[str] = set()
-            for b in cc.list_blobs():
-                parts = b.name.split("/", 1)
-                if len(parts) == 2 and parts[1] == "state.json":
+            for blob in self._container.list_blobs(include=["metadata"]):
+                parts = blob.name.split("/", 1)
+                if (
+                    len(parts) == 2
+                    and parts[1] == "state.json"
+                    and (blob.metadata or {}).get(_EMPTY_META) != "1"
+                ):
                     ids.add(parts[0])
             return sorted(ids)
-        except Exception:
-            return []
+        except self._error as exc:
+            raise StateBackendError("Could not list Azure workflow states.") from exc
+
+    def _release(self, lease: Any | None, workflow_id: str) -> None:
+        if lease is not None:
+            try:
+                lease.release()
+            except self._error:
+                # Release uses the exact owned lease ID; never break or delete a
+                # blob that may now belong to another worker. The lease expires.
+                logger.warning(
+                    "Could not release own Azure workflow lease", extra={"workflow_id": workflow_id}
+                )
+
+    def _renew(self, leases: _BlobLeases, stop: threading.Event, workflow_id: str) -> None:
+        while not stop.wait(_BLOB_RENEW_SECONDS):
+            try:
+                leases.state.renew()
+                leases.audit.renew()
+            except self._error:
+                leases.lost.set()
+                logger.warning("Lost Azure workflow lease", extra={"workflow_id": workflow_id})
+                return
 
     @contextlib.contextmanager
     def acquire_lock(self, workflow_id: str, timeout: float) -> Iterator[None]:
-        lock_name = self._lock_blob(workflow_id)
+        if not math.isfinite(timeout) or timeout < 0:
+            raise WorkflowLockError("Azure workflow lock timeout must be finite and non-negative.")
         deadline = time.monotonic() + timeout
-        content = json.dumps({"pid": os.getpid(), "ts": time.time()}).encode()
-
+        state_blob = self._blob_client(workflow_id, "state.json")
+        audit_blob = self._blob_client(workflow_id, "audit_log.jsonl")
+        try:
+            self._initialize_blob(state_blob, audit=False)
+            self._initialize_blob(audit_blob, audit=True)
+        except self._error as exc:
+            raise StateBackendError(
+                f"Could not prepare Azure workflow state for '{workflow_id}'."
+            ) from exc
         while True:
-            blob = self._blob_client(lock_name)
+            state_lease = None
             try:
-                blob.upload_blob(content, overwrite=False)
-                break  # lock acquired
-            except Exception:
-                # Check whether the existing lock is stale.
-                try:
-                    lock_data = json.loads(blob.download_blob().readall())
-                    if time.time() - lock_data.get("ts", 0) > timeout * 2:
-                        blob.delete_blob()
-                        continue  # retry immediately
-                except Exception:
-                    pass
-
-                if time.monotonic() >= deadline:
+                state_lease = state_blob.acquire_lease(lease_duration=_BLOB_LEASE_SECONDS)
+                audit_lease = audit_blob.acquire_lease(lease_duration=_BLOB_LEASE_SECONDS)
+                break
+            except self._error as exc:
+                self._release(state_lease, workflow_id)
+                if _azure_code(exc) not in _LEASE_BUSY:
+                    raise StateBackendError(
+                        f"Could not acquire an Azure workflow lease for '{workflow_id}'."
+                    ) from exc
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     raise WorkflowLockError(
                         f"Could not acquire Azure Blob lock for workflow '{workflow_id}' "
                         f"within {timeout}s."
-                    )
-                time.sleep(0.5)
+                    ) from exc
+                time.sleep(min(0.25, remaining))
 
+        leases = _BlobLeases(state_lease, audit_lease, threading.Event())
+        stop = threading.Event()
+        heartbeat = threading.Thread(
+            target=self._renew, args=(leases, stop, workflow_id), daemon=True
+        )
+        scope = self._active.set({**self._active.get(), workflow_id: leases})
         try:
+            heartbeat.start()
             yield
+            if leases.lost.is_set():
+                raise WorkflowLockError(f"Azure state lease lost for workflow '{workflow_id}'.")
         finally:
-            try:
-                blob.delete_blob()
-            except Exception:
-                pass
+            self._active.reset(scope)
+            stop.set()
+            if heartbeat.ident is not None:
+                heartbeat.join()
+            self._release(audit_lease, workflow_id)
+            self._release(state_lease, workflow_id)
 
 
 # ---------------------------------------------------------------------------
@@ -398,8 +543,8 @@ class WorkflowStateStore:
         self.audit_log_path = self.workflow_dir / "audit_log.jsonl"
         self._workflow_id = workflow_id
         self._lock_timeout = lock_timeout_seconds
-        self._backend: StateBackend = backend if backend is not None else LocalStateBackend(
-            Path(runs_dir)
+        self._backend: StateBackend = (
+            backend if backend is not None else LocalStateBackend(Path(runs_dir))
         )
 
     # -- public API ---------------------------------------------------------
@@ -415,7 +560,11 @@ class WorkflowStateStore:
             ) from exc
         if state is None:
             return None
+        if not isinstance(state, dict):
+            raise CorruptedStateError(f"{self.state_path} must contain a JSON object.")
         stored_version = state.get("schema_version", 0)
+        if type(stored_version) is not int or stored_version < 0:
+            raise CorruptedStateError(f"{self.state_path} has an invalid schema_version.")
         if stored_version > STATE_SCHEMA_VERSION:
             raise SchemaVersionError(
                 f"{self.state_path} was written by a newer version of agentic-mlops "

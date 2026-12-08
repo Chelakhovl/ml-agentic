@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agentic_mlops.integrations.artifact_store import (
+    ArtifactSyncError,
     AzureBlobArtifactStore,
     FakeArtifactStore,
     NoOpArtifactStore,
@@ -24,6 +25,7 @@ def _make_azure_config(
     container_name: str | None = None,
     artifact_prefix: str = "agentic-mlops",
     datastore_name: str = "workspaceblobstore",
+    required: bool = False,
 ) -> Any:
     """Build a minimal AzureMLConfig-like object without requiring Azure SDK."""
     from agentic_mlops.contracts.azure_ml import AzureMLConfig
@@ -37,6 +39,7 @@ def _make_azure_config(
             "environment": {"mode": "registered", "registered_environment": "env:1"},
             "storage": {
                 "enabled": enabled,
+                "required": required,
                 "account_url": account_url,
                 "container_name": container_name,
                 "artifact_prefix": artifact_prefix,
@@ -132,6 +135,7 @@ class TestAzureBlobArtifactStoreUnit:
         cred_mock: MagicMock,
         account_url: str | None = None,
         container_name: str | None = None,
+        required: bool = False,
     ) -> AzureBlobArtifactStore:
         """Construct AzureBlobArtifactStore with mocked SDK calls."""
         from agentic_mlops.integrations.azure_ml_client import FakeAzureMLClientFactory
@@ -139,6 +143,7 @@ class TestAzureBlobArtifactStoreUnit:
         cfg = _make_azure_config(
             account_url=account_url,
             container_name=container_name,
+            required=required,
         )
 
         fake_blob_module = MagicMock()
@@ -186,6 +191,27 @@ class TestAzureBlobArtifactStoreUnit:
         f.write_text("x")
         result = store.upload_file(f, "key")
         assert result == ""
+
+    def test_required_upload_raises(self, tmp_path):
+        service, blob_client, cred = _mock_blob_sdk()
+        blob_client.upload_blob.side_effect = OSError("network error")
+        store = self._make_store_via_fake_factory(service, cred, required=True)
+        assert store.required
+        (tmp_path / "report.json").write_text("{}")
+        with pytest.raises(ArtifactSyncError, match="wf/step/report.json"):
+            store.upload_directory(tmp_path, "wf/step")
+
+    def test_required_upload_rejects_symbolic_links(self, tmp_path):
+        service, blob_client, cred = _mock_blob_sdk()
+        store = self._make_store_via_fake_factory(service, cred, required=True)
+        assert store.required
+        source = tmp_path / "outside"
+        source.write_text("do not follow")
+        link = tmp_path / "link"
+        link.symlink_to(source)
+        with pytest.raises(ArtifactSyncError, match="wf/linked"):
+            store.upload_file(link, "wf/linked")
+        blob_client.upload_blob.assert_not_called()
 
     def test_upload_directory_uploads_each_file(self, tmp_path):
         service, blob_client, cred = _mock_blob_sdk()
@@ -275,30 +301,11 @@ class TestAzureBlobArtifactStoreUnit:
         assert factory.last_client is None
 
     def test_explicit_mode_requires_container_name(self):
-        """account_url without container_name must raise ValueError."""
-        from agentic_mlops.integrations.azure_ml_client import FakeAzureMLClientFactory
-
-        service, _, cred = _mock_blob_sdk()
-        factory = FakeAzureMLClientFactory()
-        cfg = _make_azure_config(
-            account_url="https://myaccount.blob.core.windows.net",
-            container_name=None,  # missing!
-        )
-
-        fake_blob_module = MagicMock()
-        fake_blob_module.BlobServiceClient.return_value = service
-        fake_id_module = MagicMock()
-        fake_id_module.DefaultAzureCredential.return_value = cred
-
-        with patch.dict(
-            sys.modules,
-            {
-                "azure.storage.blob": fake_blob_module,
-                "azure.identity": fake_id_module,
-            },
-        ):
-            with pytest.raises(ValueError, match="container_name"):
-                AzureBlobArtifactStore(cfg, client_factory=factory)
+        with pytest.raises(ValueError, match="container_name"):
+            _make_azure_config(
+                account_url="https://myaccount.blob.core.windows.net",
+                container_name=None,
+            )
 
     def test_missing_sdk_raises_runtime_error(self):
         """ImportError from azure-storage-blob must surface as RuntimeError."""
@@ -347,7 +354,7 @@ class TestOrchestratorArtifactUpload:
         """FakeArtifactStore.upload_directory should be called after dataset_validation."""
         store = FakeArtifactStore()
         ds = _make_minimal_dataset(tmp_path)
-        inp = _make_simple_orchestrator_input(tmp_path, ds)
+        inp = _make_simple_orchestrator_input(tmp_path, ds).model_copy(update={"dry_run": False})
 
         from agentic_mlops.workflows.orchestrator import OrchestratorWorkflow
 
@@ -356,19 +363,19 @@ class TestOrchestratorArtifactUpload:
         prefixes = [prefix for _, prefix in store.uploaded]
         assert any("dataset_validation" in str(p) for p in prefixes)
 
-    def test_state_and_audit_uploaded_after_step(self, tmp_path):
-        """state.json and audit_log.jsonl must be uploaded after each step."""
+    def test_state_and_audit_are_owned_by_the_state_backend(self, tmp_path):
+        """A separate mirror must never shadow the authoritative state or audit."""
         store = FakeArtifactStore()
         ds = _make_minimal_dataset(tmp_path)
-        inp = _make_simple_orchestrator_input(tmp_path, ds)
+        inp = _make_simple_orchestrator_input(tmp_path, ds).model_copy(update={"dry_run": False})
 
         from agentic_mlops.workflows.orchestrator import OrchestratorWorkflow
 
         OrchestratorWorkflow(artifact_store=store).run(inp)
 
         paths_or_keys = [str(p) for p, _ in store.uploaded]
-        assert any("state.json" in k for k in paths_or_keys)
-        assert any("audit_log.jsonl" in k for k in paths_or_keys)
+        assert not any("state.json" in k for k in paths_or_keys)
+        assert not any("audit_log.jsonl" in k for k in paths_or_keys)
 
     def test_noop_store_default_no_error(self, tmp_path):
         """OrchestratorWorkflow without artifact_store must not error."""
@@ -476,7 +483,7 @@ class TestMVPWorkflowArtifactUpload:
         store = FakeArtifactStore()
         from agentic_mlops.workflows.mvp_workflow import MVPWorkflow
 
-        inp = self._make_input(tmp_path)
+        inp = self._make_input(tmp_path).model_copy(update={"dry_run": False})
         MVPWorkflow(artifact_store=store).run(inp)
 
         prefixes = [str(prefix) for _, prefix in store.uploaded]

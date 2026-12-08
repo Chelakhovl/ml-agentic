@@ -426,6 +426,7 @@ class TestAzureMLTrainingRunnerBehavior:
 
     def test_stream_logs_true_calls_jobs_stream(self, tmp_path):
         cfg = _minimal_config()
+        cfg.job.stream_logs = True
         factory = FakeAzureMLClientFactory(job_status="Completed")
         runner = AzureMLTrainingRunner(cfg, client_factory=factory)
         inp = _make_training_input(tmp_path)
@@ -448,7 +449,7 @@ class TestAzureMLTrainingRunnerBehavior:
         runner = AzureMLTrainingRunner(cfg, client_factory=factory)
         inp = _make_training_input(tmp_path)
 
-        with patch("agentic_mlops.tools.training_runner.time.sleep"):
+        with patch("agentic_mlops.azure_jobs.azure_job_runtime.time.sleep"):
             _run_with_fake_job(runner, inp, tmp_path / "artifacts")
 
         client = factory.last_client
@@ -498,8 +499,11 @@ class TestAzureMLTrainingRunnerBehavior:
             return start
 
         with (
-            patch("agentic_mlops.tools.training_runner.time.monotonic", side_effect=fake_monotonic),
-            patch("agentic_mlops.tools.training_runner.time.sleep"),
+            patch(
+                "agentic_mlops.azure_jobs.azure_job_runtime.time.monotonic",
+                side_effect=fake_monotonic,
+            ),
+            patch("agentic_mlops.azure_jobs.azure_job_runtime.time.sleep"),
         ):
             output = _run_with_fake_job(runner, inp, tmp_path / "artifacts")
 
@@ -519,7 +523,8 @@ class TestAzureMLTrainingRunnerBehavior:
         assert len(client.jobs.downloaded) == 1
         _, output_name, download_path = client.jobs.downloaded[0]
         assert output_name == "model_output"
-        assert download_path == str(artifacts_dir)
+        assert Path(download_path).parent == artifacts_dir
+        assert Path(download_path).name.startswith("_azure_download_")
 
     def test_training_output_json_written(self, tmp_path):
         cfg = _minimal_config()
@@ -631,48 +636,62 @@ class TestAzureMLTrainingRunnerArtifacts:
 
 class TestRuntimeDataYaml:
     def test_output_uses_azure_path_not_windows(self, tmp_path):
-        from agentic_mlops.azure_jobs.train_yolo import _generate_runtime_data_yaml
+        from agentic_mlops.azure_jobs.azure_job_runtime import runtime_data_yaml
 
         data_yaml = tmp_path / "data.yaml"
         data_yaml.write_text(
             "names:\n  0: cat\ntrain: images/train\nval: images/val\nnc: 1\n",
             encoding="utf-8",
         )
+        root = tmp_path / "mounted"
+        for split in ("train", "val"):
+            (root / "images" / split).mkdir(parents=True)
         out_dir = tmp_path / "out"
-        result = _generate_runtime_data_yaml("/mnt/dataset", str(data_yaml), out_dir)
+        out_dir.mkdir()
+        result = runtime_data_yaml(str(root), str(data_yaml), out_dir)
 
         content = yaml.safe_load(result.read_text(encoding="utf-8"))
-        assert content["path"] == "/mnt/dataset"
+        assert content["path"] == str(root)
         assert "C:\\" not in content["path"]
 
     def test_output_preserves_class_names(self, tmp_path):
-        from agentic_mlops.azure_jobs.train_yolo import _generate_runtime_data_yaml
+        from agentic_mlops.azure_jobs.azure_job_runtime import runtime_data_yaml
 
         data_yaml = tmp_path / "data.yaml"
         data_yaml.write_text(
             "names:\n  0: cat\n  1: dog\ntrain: images/train\nval: images/val\nnc: 2\n",
             encoding="utf-8",
         )
+        root = tmp_path / "mounted"
+        for split in ("train", "val"):
+            (root / "images" / split).mkdir(parents=True)
+            (root / "custom" / split).mkdir(parents=True)
         out_dir = tmp_path / "out"
-        result = _generate_runtime_data_yaml("/mnt/ds", str(data_yaml), out_dir)
+        out_dir.mkdir()
+        result = runtime_data_yaml(str(root), str(data_yaml), out_dir)
 
         content = yaml.safe_load(result.read_text(encoding="utf-8"))
         assert content["names"] == {0: "cat", 1: "dog"}
 
     def test_output_preserves_train_val_keys(self, tmp_path):
-        from agentic_mlops.azure_jobs.train_yolo import _generate_runtime_data_yaml
+        from agentic_mlops.azure_jobs.azure_job_runtime import runtime_data_yaml
 
         data_yaml = tmp_path / "data.yaml"
         data_yaml.write_text(
             "names:\n  0: cat\ntrain: custom/train\nval: custom/val\n",
             encoding="utf-8",
         )
+        root = tmp_path / "mounted"
+        for split in ("train", "val"):
+            (root / "images" / split).mkdir(parents=True)
+            (root / "custom" / split).mkdir(parents=True)
         out_dir = tmp_path / "out"
-        result = _generate_runtime_data_yaml("/mnt/ds", str(data_yaml), out_dir)
+        out_dir.mkdir()
+        result = runtime_data_yaml(str(root), str(data_yaml), out_dir)
 
         content = yaml.safe_load(result.read_text(encoding="utf-8"))
-        assert content["train"] == "custom/train"
-        assert content["val"] == "custom/val"
+        assert content["train"] == str(root / "custom/train")
+        assert content["val"] == str(root / "custom/val")
 
 
 # ── TestCompatibility ──────────────────────────────────────────────────────────

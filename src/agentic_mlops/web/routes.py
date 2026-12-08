@@ -208,16 +208,18 @@ async def workflow_compare(request: Request, a: str = "", b: str = ""):
 @router.get("/costs", response_class=HTMLResponse)
 async def costs_summary(request: Request):
     reports = reader.list_cost_reports(_runs(request))
-    grand_total = sum(r.get("total_cost_usd", 0.0) for r in reports)
-    top = sorted(reports, key=lambda r: r.get("total_cost_usd", 0.0), reverse=True)
+    totals: dict[str, float] = {}
+    for report in reports:
+        subtotal = report.get("known_subtotal")
+        if subtotal is None:
+            subtotal = report.get("total_cost")
+        if isinstance(subtotal, int | float):
+            currency = report.get("currency", "USD")
+            totals[currency] = totals.get(currency, 0.0) + subtotal
     return _render(
         request,
         "costs.html",
-        {
-            "reports": reports,
-            "grand_total": grand_total,
-            "top_run": top[0] if top else None,
-        },
+        {"reports": reports, "known_totals": totals},
     )
 
 
@@ -362,7 +364,10 @@ async def new_workflow_submit(
     if data_yaml_path.strip():
         inp_kwargs["data_yaml_path"] = data_yaml_path.strip()
     inp_kwargs["training_runner"] = "fake" if is_dry else training_runner.strip()
-    if approver.strip():
+    actor = getattr(request.state, "actor", "anonymous")
+    if actor != "anonymous":
+        inp_kwargs["approver"] = actor
+    elif approver.strip():
         inp_kwargs["approver"] = approver.strip()
     if approval_action.strip():
         try:
@@ -535,10 +540,9 @@ async def approve_submit(
     # — TrainingApprovalAgent/HumanApprovalAgent themselves write
     # approval_decision.json as their *output* once that happens, so nothing else
     # needs to write it here.
-    # Prefer the explicit form field; fall back to the verified auth identity so
-    # audit_log.jsonl always records who took the action (actor field).
+    # A form field is only a local label when no authenticated actor is available.
     actor = getattr(request.state, "actor", "anonymous")
-    effective_approver = approver.strip() or actor or "web-ui"
+    effective_approver = actor if actor != "anonymous" else (approver.strip() or "web-ui")
     overrides: dict[str, Any] = {
         "training_approver" if gate == "h4" else "approver": effective_approver
     }

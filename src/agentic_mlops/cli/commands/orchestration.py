@@ -8,7 +8,6 @@ import typer
 
 from .._shared import (
     OutputFormat,
-    _make_artifact_store,
     _print_orchestrator_result,
     _resolve_mlflow,
     console,
@@ -42,23 +41,23 @@ def run_workflow(
         ),
     ),
     trigger: str = typer.Option("manual", "--trigger", help="What triggered this run"),
-    lock_timeout_seconds: float = typer.Option(
-        30.0,
+    lock_timeout_seconds: float | None = typer.Option(
+        None,
         "--lock-timeout-seconds",
         help=(
-            "Seconds to wait when acquiring the workflow run lock. "
+            "Override the workflow YAML lock timeout (default 30s). "
             "0 = fail immediately if another process holds the lock."
         ),
     ),
-    state_backend: str = typer.Option(
-        "local",
+    state_backend: str | None = typer.Option(
+        None,
         "--state-backend",
-        help=(
-            "Where to persist state.json and audit_log.jsonl: "
-            "'local' (default, filesystem) or 'azure_blob' (Azure Blob Storage; "
-            "requires --azure-config in orchestrator.yaml and "
-            "state_blob_container set there or via AZURE_STORAGE_CONNECTION_STRING)."
-        ),
+        help="Override the workflow YAML backend: 'local' (default) or 'azure_blob'.",
+    ),
+    state_blob_container: str | None = typer.Option(
+        None,
+        "--state-blob-container",
+        help="Override state_blob_container for the Azure Blob backend.",
     ),
     mlflow_config: str = typer.Option(None, "--mlflow-config", help="Path to MLflow config YAML"),
     enable_mlflow: bool = typer.Option(
@@ -91,20 +90,26 @@ def run_workflow(
             resume=resume,
             resume_from_step=resume_from_step or None,
             trigger=trigger,
-            lock_timeout_seconds=lock_timeout_seconds,
-            state_backend=state_backend,
+            **(
+                {"lock_timeout_seconds": lock_timeout_seconds}
+                if lock_timeout_seconds is not None
+                else {}
+            ),
+            **({"state_backend": state_backend} if state_backend is not None else {}),
+            **(
+                {"state_blob_container": state_blob_container}
+                if state_blob_container is not None
+                else {}
+            ),
         )
     except Exception as exc:
         console.print(f"[red]Cannot load orchestrator config '{config}': {exc}[/red]")
         raise typer.Exit(code=1)
 
     mlflow_client, mlflow_cfg = _resolve_mlflow(mlflow_config, enable_mlflow)
-    artifact_store = _make_artifact_store(inp.azure_config_path)
-
     result = OrchestratorWorkflow(
         mlflow_client=mlflow_client if mlflow_cfg.enabled else None,
         mlflow_config=mlflow_cfg if mlflow_cfg.enabled else None,
-        artifact_store=artifact_store,
     ).run(inp)
 
     if format == OutputFormat.json:
@@ -199,15 +204,21 @@ def serve(
         ),
     ),
     hub_bridge_dir: str = typer.Option(
-        "", "--hub-bridge-dir", envvar="MLOPS_HUB_BRIDGE_DIR",
+        "",
+        "--hub-bridge-dir",
+        envvar="MLOPS_HUB_BRIDGE_DIR",
         help="Opt-in private same-host Dashboard/Hub handoff directory.",
     ),
     training_catalog: str = typer.Option(
-        "", "--training-catalog", envvar="DASHBOARD_TRAINING_CATALOG",
+        "",
+        "--training-catalog",
+        envvar="DASHBOARD_TRAINING_CATALOG",
         help="Opt-in catalog of trusted local training profiles; requires Basic Auth and loopback.",
     ),
     training_accounts: str = typer.Option(
-        "", "--training-accounts", envvar="DASHBOARD_TRAINING_ACCOUNTS",
+        "",
+        "--training-accounts",
+        envvar="DASHBOARD_TRAINING_ACCOUNTS",
         help="YAML of named local training accounts; mutually exclusive with other auth.",
     ),
     require_auth: bool = typer.Option(
@@ -224,7 +235,7 @@ def serve(
         import uvicorn
     except ImportError:
         console.print(
-            "[red]The 'web' extra is required. Install with:[/red]\n" "  pip install -e '.[web]'"
+            "[red]The 'web' extra is required. Install with:[/red]\n  pip install -e '.[web]'"
         )
         raise typer.Exit(code=1) from None
 
@@ -411,7 +422,9 @@ def serve_hub(
     port: int = typer.Option(8080, "--port", min=1024, max=65535),
     max_model_mib: int = typer.Option(100, "--max-model-mib", min=1, max=1024),
     hub_bridge_dir: str = typer.Option(
-        "", "--hub-bridge-dir", envvar="MLOPS_HUB_BRIDGE_DIR",
+        "",
+        "--hub-bridge-dir",
+        envvar="MLOPS_HUB_BRIDGE_DIR",
         help="Opt-in private same-host Dashboard/Hub handoff directory.",
     ),
 ) -> None:
@@ -425,7 +438,8 @@ def serve_hub(
 
         root = Path(state_dir) if state_dir else Path.home() / ".local/share/ml-agentic/hub"
         app = create_hub_app(
-            root, os.environ.get("MLOPS_HUB_INVITE_CODE", ""),
+            root,
+            os.environ.get("MLOPS_HUB_INVITE_CODE", ""),
             max_model_bytes=max_model_mib * MIB,
             **({"bridge_dir": hub_bridge_dir} if hub_bridge_dir else {}),
         )

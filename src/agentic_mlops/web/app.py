@@ -6,7 +6,9 @@ import base64
 import secrets
 from collections.abc import Mapping
 from pathlib import Path
+from time import monotonic
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
@@ -34,6 +36,9 @@ _ERROR_COPY = {
     422: ("Check the form", "Check the required fields before submitting the form again."),
     500: ("Something went wrong", "Try again later. If it persists, contact your administrator."),
 }
+_OIDC_VIEWER_ROLE = "MLOps.Dashboard.Reader"
+_OIDC_APPROVER_ROLE = "MLOps.Dashboard.Approver"
+_JWKS_CACHE_SECONDS = 300
 _MACHINE_PATHS = {"/health", "/healthz", "/metrics", "/openapi.json", "/docs", "/redoc"}
 
 
@@ -156,30 +161,39 @@ def create_app(
             "or both DASHBOARD_OIDC_ISSUER + DASHBOARD_OIDC_CLIENT_ID."
         )
 
-    # Pre-load OIDC JWKS if OIDC is configured.
+    # Startup fetch plus bounded refresh, so rotated signing keys don't require a restart.
     _oidc_keys: list[dict[str, Any]] = []
+    _oidc_refresh_after = 0.0
     if oidc_issuer and oidc_client_id:
         try:
             import httpx  # noqa: PLC0415
-        except ImportError as exc:
-            raise ImportError(
-                "OIDC authentication requires the 'auth' extra: pip install -e '.[auth]'"
-            ) from exc
-        try:
             from jose import jwt as _jose_jwt  # noqa: F401, PLC0415
         except ImportError as exc:
             raise ImportError(
                 "OIDC authentication requires the 'auth' extra: pip install -e '.[auth]'"
             ) from exc
-        # Fetch JWKS synchronously at startup (runs before first request).
+
+        issuer = urlsplit(oidc_issuer)
+        if issuer.scheme != "https" or not issuer.hostname:
+            raise ValueError("OIDC issuer must be an HTTPS URL.")
+
+        def _fetch_oidc_keys() -> list[dict[str, Any]]:
+            discovery = oidc_issuer.rstrip("/") + "/.well-known/openid-configuration"
+            with httpx.Client(timeout=5, follow_redirects=False) as client:
+                meta = client.get(discovery).raise_for_status().json()
+                url = urlsplit(meta["jwks_uri"])
+                if url.scheme != "https" or url.netloc != issuer.netloc:
+                    raise ValueError("OIDC JWKS must use the configured HTTPS issuer host.")
+                keys = client.get(meta["jwks_uri"]).raise_for_status().json()["keys"]
+                if not isinstance(keys, list) or not any(isinstance(k, dict) for k in keys):
+                    raise ValueError("OIDC JWKS is empty or malformed.")
+                return [key for key in keys if isinstance(key, dict)]
+
         try:
-            _oidc_config_url = oidc_issuer.rstrip("/") + "/.well-known/openid-configuration"
-            with httpx.Client(timeout=10) as _hc:
-                _oidc_meta = _hc.get(_oidc_config_url).raise_for_status().json()
-                _jwks = _hc.get(_oidc_meta["jwks_uri"]).raise_for_status().json()
-                _oidc_keys = _jwks.get("keys", [])
+            _oidc_keys = _fetch_oidc_keys()
+            _oidc_refresh_after = monotonic() + _JWKS_CACHE_SECONDS
         except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(f"Failed to fetch OIDC JWKS from {oidc_issuer}: {exc}") from exc
+            raise RuntimeError(f"Failed to fetch OIDC JWKS from {oidc_issuer}") from exc
 
     app = FastAPI(
         title="MLOps Dashboard",
@@ -243,7 +257,6 @@ def create_app(
         _basic_pass = dashboard_password
         _oidc_issuer = oidc_issuer
         _oidc_client_id = oidc_client_id
-        _jwks_keys = _oidc_keys
 
         @app.middleware("http")
         async def _auth_middleware(request: Request, call_next):  # type: ignore[misc]
@@ -252,43 +265,56 @@ def create_app(
             auth_header = request.headers.get("Authorization", "")
             x_api_key = request.headers.get("X-API-Key", "")
 
-            # 1. OIDC JWT (Bearer token validated against JWKS).
+            # 1. OIDC JWT. Login is not permission to approve or start a workflow.
             if _oidc_issuer and _oidc_client_id and auth_header.startswith("Bearer "):
-                token = auth_header[7:]
-                try:
-                    from jose import JWTError, jwt  # noqa: PLC0415
-                    from jose.backends import RSAKey  # noqa: F401, PLC0415
+                nonlocal _oidc_keys, _oidc_refresh_after
+                from jose import JOSEError, jwt  # noqa: PLC0415
 
-                    # Try each key until one succeeds.
-                    last_exc: Exception | None = None
-                    for jwk in _jwks_keys:
-                        try:
-                            claims = jwt.decode(
-                                token,
-                                jwk,
-                                algorithms=["RS256", "RS384", "RS512", "ES256"],
-                                audience=_oidc_client_id,
-                                issuer=_oidc_issuer,
-                                options={"verify_exp": True},
-                            )
-                            actor = claims.get("email") or claims.get("sub") or "oidc-user"
-                            break
-                        except JWTError as exc:
-                            last_exc = exc
-                    if actor is None:
-                        # Recognised as JWT attempt but failed — reject.
-                        return _auth_error(
-                            request,
-                            content=f"OIDC token validation failed: {last_exc}",
-                            status_code=401,
-                            headers={"WWW-Authenticate": "Bearer"},
+                if monotonic() >= _oidc_refresh_after:
+                    try:
+                        _oidc_keys = await run_in_threadpool(_fetch_oidc_keys)
+                    except Exception:  # noqa: BLE001
+                        return Response("OIDC signing keys unavailable.", status_code=503)
+                    _oidc_refresh_after = monotonic() + _JWKS_CACHE_SECONDS
+
+                token = auth_header[7:]
+                claims = None
+                try:
+                    kid = jwt.get_unverified_header(token).get("kid")
+                    if not kid:
+                        raise ValueError("No key ID")
+                    for jwk in _oidc_keys:
+                        if jwk.get("kid") != kid:
+                            continue
+                        claims = jwt.decode(
+                            token,
+                            jwk,
+                            algorithms=["RS256"],
+                            audience=_oidc_client_id,
+                            issuer=_oidc_issuer,
+                            options={"require_exp": True, "require_sub": True},
                         )
-                except ImportError:
+                        break
+                except (JOSEError, ValueError, TypeError):
+                    pass
+                if claims is None:
                     return _auth_error(
                         request,
-                        content="OIDC is configured but 'auth' extra is not installed.",
-                        status_code=500,
+                        "OIDC token validation failed.",
+                        status_code=401,
+                        headers={"WWW-Authenticate": "Bearer"},
                     )
+
+                roles = claims.get("roles")
+                if not isinstance(roles, list) or not any(
+                    role in roles for role in (_OIDC_VIEWER_ROLE, _OIDC_APPROVER_ROLE)
+                ):
+                    return _auth_error(request, "Missing dashboard role.", status_code=403)
+                is_read = request.method in {"GET", "HEAD", "OPTIONS"}
+                is_approval = request.method == "POST" and request.url.path.startswith("/approve/")
+                if not is_read and (not is_approval or _OIDC_APPROVER_ROLE not in roles):
+                    return _auth_error(request, "This action is not granted.", status_code=403)
+                actor = f"oidc:{claims.get('oid') or claims['sub']}"
 
             # 2. API key (Bearer or X-API-Key header).
             if actor is None and _api_key:

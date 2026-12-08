@@ -118,27 +118,19 @@ class TestApiKeyAuth:
         self.client = _simple_client(api_key=self.key)
 
     def test_valid_bearer_token_passes(self):
-        resp = self.client.get(
-            "/health", headers={"Authorization": f"Bearer {self.key}"}
-        )
+        resp = self.client.get("/health", headers={"Authorization": f"Bearer {self.key}"})
         assert resp.status_code == 200
 
     def test_valid_x_api_key_passes(self):
-        resp = self.client.get(
-            "/health", headers={"X-API-Key": self.key}
-        )
+        resp = self.client.get("/health", headers={"X-API-Key": self.key})
         assert resp.status_code == 200
 
     def test_wrong_bearer_token_returns_401(self):
-        resp = self.client.get(
-            "/health", headers={"Authorization": "Bearer wrong-token"}
-        )
+        resp = self.client.get("/health", headers={"Authorization": "Bearer wrong-token"})
         assert resp.status_code == 401
 
     def test_wrong_x_api_key_returns_401(self):
-        resp = self.client.get(
-            "/health", headers={"X-API-Key": "wrong"}
-        )
+        resp = self.client.get("/health", headers={"X-API-Key": "wrong"})
         assert resp.status_code == 401
 
     def test_no_credentials_returns_401(self):
@@ -161,21 +153,15 @@ class TestBasicAuth:
         )
 
     def test_valid_basic_credentials_pass(self):
-        resp = self.client.get(
-            "/health", headers={"Authorization": _basic("admin", "hunter2")}
-        )
+        resp = self.client.get("/health", headers={"Authorization": _basic("admin", "hunter2")})
         assert resp.status_code == 200
 
     def test_wrong_password_returns_401(self):
-        resp = self.client.get(
-            "/health", headers={"Authorization": _basic("admin", "wrong")}
-        )
+        resp = self.client.get("/health", headers={"Authorization": _basic("admin", "wrong")})
         assert resp.status_code == 401
 
     def test_wrong_user_returns_401(self):
-        resp = self.client.get(
-            "/health", headers={"Authorization": _basic("hacker", "hunter2")}
-        )
+        resp = self.client.get("/health", headers={"Authorization": _basic("hacker", "hunter2")})
         assert resp.status_code == 401
 
     def test_no_credentials_returns_401(self):
@@ -200,15 +186,11 @@ class TestApiKeyAndBasicAuth:
         )
 
     def test_api_key_accepted(self):
-        resp = self.client.get(
-            "/health", headers={"X-API-Key": self.key}
-        )
+        resp = self.client.get("/health", headers={"X-API-Key": self.key})
         assert resp.status_code == 200
 
     def test_basic_also_accepted(self):
-        resp = self.client.get(
-            "/health", headers={"Authorization": _basic("admin", "pass")}
-        )
+        resp = self.client.get("/health", headers={"Authorization": _basic("admin", "pass")})
         assert resp.status_code == 200
 
     def test_neither_returns_401(self):
@@ -291,7 +273,7 @@ class TestActorPropagation:
         assert resp.status_code in (303, 200)
         assert captured.get("approver") == "api-key"
 
-    def test_explicit_form_approver_takes_priority(self, tmp_path: Path):
+    def test_authenticated_actor_takes_priority(self, tmp_path: Path):
         runs_dir = tmp_path / "runs"
         runs_dir.mkdir()
         self._make_pending_state(runs_dir, "wf_002")
@@ -329,7 +311,7 @@ class TestActorPropagation:
             _routes._resume_workflow = original
 
         # Explicit form field wins over the auth actor.
-        assert captured.get("approver") == "jane.doe"
+        assert captured.get("approver") == "api-key"
 
 
 # ── OIDC middleware wired up (startup behaviour) ──────────────────────────────
@@ -382,8 +364,31 @@ class TestOidcStartup:
                 raise_server_exceptions=False,
             )
 
-        resp = client.get(
-            "/health", headers={"Authorization": "Bearer not-a-valid-jwt"}
-        )
+        resp = client.get("/health", headers={"Authorization": "Bearer not-a-valid-jwt"})
         assert resp.status_code == 401
         assert "Bearer" in resp.headers.get("WWW-Authenticate", "")
+
+
+@pytest.mark.parametrize(
+    ("roles", "method", "path", "status"),
+    [
+        ([], "GET", "/health", 403),
+        (["MLOps.Dashboard.Reader"], "GET", "/health", 200),
+        (["MLOps.Dashboard.Reader"], "POST", "/approve/missing", 403),
+        (["MLOps.Dashboard.Approver"], "POST", "/approve/missing", 404),
+        (["MLOps.Dashboard.Approver"], "POST", "/workflows/new", 403),
+    ],
+)
+def test_oidc_requires_explicit_role_and_limits_writes(roles, method, path, status):
+    jwt = pytest.importorskip("jose.jwt")
+    pytest.importorskip("httpx")
+    with (
+        _mock_httpx_for_oidc(),
+        patch.object(jwt, "get_unverified_header", return_value={"kid": "test-key"}),
+        patch.object(jwt, "decode", return_value={"sub": "stable-subject", "roles": roles}),
+    ):
+        client = _simple_client(oidc_issuer="https://example.com", oidc_client_id="my-app")
+        r = client.request(
+            method, path, headers={"Authorization": "Bearer fake"}, data={"action": "approve_model"}
+        )
+    assert r.status_code == status

@@ -82,13 +82,27 @@ class ModelMonitor:
             return self._log_client, None
 
         if inp.source == "azure_monitor":
-            if not inp.app_insights_workspace_id:
+            missing = [
+                key
+                for key in (
+                    "app_insights_workspace_id",
+                    "app_insights_resource_id",
+                    "endpoint_name",
+                    "deployment_name",
+                    "model_version",
+                )
+                if not (getattr(inp, key) or "").strip()
+            ]
+            if missing:
                 return None, _failed(
-                    "app_insights_workspace_id is required when source='azure_monitor'."
+                    "Azure Monitor requires these scope fields: " + ", ".join(missing)
                 )
             try:
                 client: InferenceLogClient = ApplicationInsightsLogClient(
-                    workspace_id=inp.app_insights_workspace_id,
+                    workspace_id=inp.app_insights_workspace_id or "",
+                    app_insights_resource_id=inp.app_insights_resource_id or "",
+                    deployment_name=inp.deployment_name or "",
+                    model_version=inp.model_version,
                     endpoint_name=inp.endpoint_name,
                     window_seconds=window_seconds,
                 )
@@ -115,10 +129,15 @@ class ModelMonitor:
             return err
 
         assert log_client is not None
-        records, warnings = log_client.fetch_records()
+        from agentic_mlops.integrations.appinsights_log_client import InferenceLogError  # noqa: PLC0415
+
+        try:
+            records, warnings = log_client.fetch_records()
+        except InferenceLogError as exc:
+            return _failed(str(exc))
         if not records:
             source_desc = inp.app_insights_workspace_id or inp.predictions_log_path or inp.source
-            return _failed(f"No prediction records found in {source_desc}")
+            return _failed(f"No prediction records found in the requested scope ({source_desc}).")
 
         filtered, window_start, window_end = _filter_window(records, window_seconds)
         if not filtered:
@@ -289,6 +308,7 @@ class ModelMonitor:
             ),
             status=status,
             endpoint_name=inp.endpoint_name,
+            deployment_name=inp.deployment_name,
             model_version=inp.model_version or None,
             window_start=window_start,
             window_end=window_end,

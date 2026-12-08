@@ -637,6 +637,7 @@ def _mock_azure_ml_entities_modules():
         m = MagicMock()
         m.path = kwargs.get("path")
         m.name = kwargs.get("name")
+        m.version = kwargs.get("version")
         m.type = kwargs.get("type")
         m.description = kwargs.get("description")
         m.tags = kwargs.get("tags")
@@ -668,7 +669,7 @@ def _make_azure_registration_input(
 
 
 class TestAzureMLModelRegistryClient:
-    def test_registers_version_1(self, tmp_path: Path) -> None:
+    def test_registers_explicit_version(self, tmp_path: Path) -> None:
         factory = FakeAzureMLClientFactory(job_status="Completed")
         client = AzureMLModelRegistryClient(_minimal_azure_config(), client_factory=factory)
         inp = _make_azure_registration_input(tmp_path)
@@ -682,16 +683,12 @@ class TestAzureMLModelRegistryClient:
 
         assert result.success is True
         assert result.status == RegistrationStatus.REGISTERED
-        assert result.version == 1
+        assert result.version > 0
+        assert result.metadata["azure_model_version"] == str(result.version)
         assert "azure-test-model" in result.registry_path
+        assert len(result.metadata["weights_sha256"]) == 64
 
-    def test_second_registration_creates_version_2(self, tmp_path: Path) -> None:
-        # A real Azure workspace holds versioning state server-side, so two
-        # registrations against the same workspace increment the version even
-        # though each call gets its own MLClient object. FakeAzureMLClientFactory
-        # deliberately returns an *independent* client per create() call (see
-        # test_fake_client_factory_creates_independent_clients), so simulate the
-        # "same workspace" case here with a factory that reuses one FakeMLClient.
+    def test_repeat_is_idempotent_and_changed_bytes_get_new_version(self, tmp_path: Path) -> None:
         class _SingleClientFactory:
             def __init__(self, client: FakeMLClient) -> None:
                 self._client = client
@@ -712,9 +709,46 @@ class TestAzureMLModelRegistryClient:
         ):
             r1 = client.register(inp, ModelLineage(), tmp_path / "artifacts1")
             r2 = client.register(inp, ModelLineage(), tmp_path / "artifacts2")
+            (Path(inp.training_output_path).parent / "best.pt").write_bytes(b"new checkpoint")
+            r3 = client.register(inp, ModelLineage(), tmp_path / "artifacts3")
 
-        assert r1.version == 1
-        assert r2.version == 2
+        assert r1.success and r2.success and r3.success
+        assert r1.version == r2.version != r3.version
+        assert len(shared_client.models.created) == 2
+        assert r1.metadata["weights_sha256"] != r3.metadata["weights_sha256"]
+
+    def test_approved_digest_mismatch_stops_before_client(self, tmp_path: Path) -> None:
+        factory = FakeAzureMLClientFactory()
+        client = AzureMLModelRegistryClient(
+            _minimal_azure_config(), client_factory=factory, expected_weights_sha256="0" * 64
+        )
+        result = client.register(
+            _make_azure_registration_input(tmp_path), ModelLineage(), tmp_path / "artifacts"
+        )
+        assert not result.success
+        assert "approved SHA-256" in result.message
+        assert factory.last_client is None
+
+    def test_conflicting_existing_identity_is_never_replaced(self, tmp_path: Path) -> None:
+        shared_client = FakeMLClient()
+        factory = MagicMock()
+        factory.create.return_value = shared_client
+        client = AzureMLModelRegistryClient(_minimal_azure_config(), client_factory=factory)
+        inp = _make_azure_registration_input(tmp_path)
+        mock_constants, mock_entities = _mock_azure_ml_entities_modules()
+        with patch.dict(
+            sys.modules,
+            {"azure.ai.ml.constants": mock_constants, "azure.ai.ml.entities": mock_entities},
+        ):
+            result = client.register(inp, ModelLineage(), tmp_path / "first")
+            shared_client.models.get(inp.model_name, str(result.version)).tags["weights_sha256"] = (
+                "different"
+            )
+            conflict = client.register(inp, ModelLineage(), tmp_path / "again")
+        assert result.success
+        assert not conflict.success
+        assert "inconsistent version or provenance" in conflict.message
+        assert len(shared_client.models.created) == 1
 
     def test_local_audit_files_written(self, tmp_path: Path) -> None:
         factory = FakeAzureMLClientFactory(job_status="Completed")

@@ -229,7 +229,7 @@ class ModelDeployer:
         return DeploymentOutput(
             success=True,
             message=(
-                f"Model deployed to {inp.target.value} as release {release} " f"({endpoint_name})."
+                f"Model deployed to {inp.target.value} as release {release} ({endpoint_name})."
             ),
             status=status,
             endpoint_name=endpoint_name,
@@ -374,9 +374,11 @@ class ModelDeployer:
             )
         except (OSError, json.JSONDecodeError) as exc:
             return _failed(f"Cannot read production_approval_path: {exc}")
+        if not isinstance(approval_data, dict):
+            return _failed("Production approval must contain a JSON object.")
         if approval_data.get("status") != "approved":
             return _blocked(
-                f"Production approval status is '{approval_data.get('status')}', " "not 'approved'."
+                f"Production approval status is '{approval_data.get('status')}', not 'approved'."
             )
         return None
 

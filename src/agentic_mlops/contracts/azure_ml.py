@@ -16,7 +16,8 @@ class AzureMLEnvironmentMode(StrEnum):
 
 
 class AzureMLAuthConfig(BaseModel):
-    credential: str = "default"
+    credential: Literal["default", "azure_cli", "managed_identity"] = "default"
+    managed_identity_client_id: str | None = None
 
 
 class AzureMLEnvironmentConfig(BaseModel):
@@ -36,9 +37,10 @@ class AzureMLEnvironmentConfig(BaseModel):
 
 class AzureMLJobConfig(BaseModel):
     timeout_minutes: int = Field(default=120, gt=0)
-    stream_logs: bool = True
+    stream_logs: bool = False
     download_outputs: bool = True
     output_name: str = "model_output"
+    training_device: Literal["cpu", "cuda"] = "cpu"
     tags: dict[str, str] = Field(
         default_factory=lambda: {"system": "agentic-mlops", "task": "object-detection"}
     )
@@ -60,7 +62,8 @@ class AzureMLServingConfig(BaseModel):
 
     instance_type: str = "Standard_DS2_v2"
     instance_count: int = Field(default=1, gt=0)
-    auth_mode: Literal["key", "aml_token"] = "key"
+    auth_mode: Literal["key", "aml_token", "aad_token"] = "key"
+    telemetry_enabled: bool = False
     timeout_minutes: int = Field(default=20, gt=0)
     environment: AzureMLEnvironmentConfig | None = None
 
@@ -69,7 +72,7 @@ class AzureMLPipelineConfig(BaseModel):
     """Config for the 2-step train+eval PipelineJob."""
 
     timeout_minutes: int = Field(default=240, gt=0)
-    stream_logs: bool = True
+    stream_logs: bool = False
     download_outputs: bool = True
     train_output_name: str = "model_output"
     eval_output_name: str = "eval_output"
@@ -88,10 +91,19 @@ class AzureMLStorageConfig(BaseModel):
     """
 
     enabled: bool = False
+    required: bool = False
     datastore_name: str = "workspaceblobstore"
     artifact_prefix: str = "agentic-mlops"
     account_url: str | None = None
     container_name: str | None = None
+
+    @model_validator(mode="after")
+    def _check_required(self) -> AzureMLStorageConfig:
+        if self.required and not self.enabled:
+            raise ValueError("storage.required needs storage.enabled")
+        if self.enabled and self.account_url and not self.container_name:
+            raise ValueError("storage.container_name is required with an explicit account_url")
+        return self
 
 
 class AzureMLConfig(BaseModel):
@@ -99,6 +111,7 @@ class AzureMLConfig(BaseModel):
     resource_group: str
     workspace_name: str
     compute_name: str
+    evaluation_compute_name: str = ""
     experiment_name: str = "agentic-mlops-yolo-training"
     authentication: AzureMLAuthConfig = Field(default_factory=AzureMLAuthConfig)
     environment: AzureMLEnvironmentConfig = Field(default_factory=AzureMLEnvironmentConfig)

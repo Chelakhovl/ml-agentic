@@ -8,7 +8,6 @@ import typer
 
 from .._shared import (
     OutputFormat,
-    _make_artifact_store,
     _print_approval_result,
     _print_evaluation_result,
     _print_mvp_summary,
@@ -150,8 +149,7 @@ def evaluate(
         None,
         "--training-status",
         help=(
-            "Upstream training status (completed|failed|cancelled)."
-            " Blocked when failed/cancelled."
+            "Upstream training status (completed|failed|cancelled). Blocked when failed/cancelled."
         ),
     ),
     promotion_policy: str = typer.Option(
@@ -573,12 +571,10 @@ def run_mvp(
         raise typer.Exit(code=1)
 
     mlflow_client, mlflow_cfg = _resolve_mlflow(mlflow_config, enable_mlflow)
-    artifact_store = _make_artifact_store(azure_config)
 
     workflow = MVPWorkflow(
         mlflow_client=mlflow_client if mlflow_cfg.enabled else None,
         mlflow_config=mlflow_cfg if mlflow_cfg.enabled else None,
-        artifact_store=artifact_store,
     )
     result = workflow.run(
         MVPWorkflowInput(

@@ -9,14 +9,29 @@ from __future__ import annotations
 
 import json
 import shutil
-import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import yaml
 
+from agentic_mlops.azure_jobs.azure_job_runtime import (
+    AzureJobStopped,
+    azure_device,
+    copy_outputs,
+    digest_args,
+    download_output,
+    ensure_submission_ready,
+    file_input,
+    hash_file,
+    output_port,
+    staged_dataset,
+    verify_receipt_data,
+    wait_for_job,
+    worker_receipt,
+)
 from agentic_mlops.contracts.evaluation import (
     EvaluationConfig,
     EvaluationInput,
@@ -363,7 +378,32 @@ class LocalYOLOEvaluationRunner:
 
 # ── AzureMLEvaluationRunner ───────────────────────────────────────────────────
 
-_AZURE_TERMINAL_STATES = {"Completed", "Failed", "Canceled", "CancelRequested", "NotResponding"}
+_EVAL_PLOTS = (
+    "confusion_matrix.png",
+    "confusion_matrix_normalized.png",
+    "BoxPR_curve.png",
+    "BoxF1_curve.png",
+    "BoxP_curve.png",
+    "BoxR_curve.png",
+    "PR_curve.png",
+    "F1_curve.png",
+    "runtime_data.yaml",
+)
+
+
+def azure_metrics(path: Path) -> EvaluationMetrics:
+    if not path.is_file() or path.is_symlink():
+        raise ValueError("metrics.json not found in current Azure output")
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    # Avoid fabricating a score from a schema or file absent from this attempt.
+    if not isinstance(raw, dict) or not {"map50", "map50_95", "precision", "recall"} <= raw.keys():
+        raise ValueError("Azure metrics are incomplete.")
+    for obj in (raw, *(raw.get("per_class_metrics") or {}).values()):
+        for name in ("map50", "map50_95", "precision", "recall"):
+            value = obj.get(name)
+            if type(value) not in (int, float) or not 0 <= value <= 1:
+                raise ValueError(f"Azure metric {name!r} is missing or invalid.")
+    return metrics_from_json(raw)
 
 
 class AzureMLEvaluationRunner:
@@ -372,8 +412,15 @@ class AzureMLEvaluationRunner:
     Inject a FakeAzureMLClientFactory for tests — no real Azure calls made.
     """
 
-    def __init__(self, config: AzureMLConfig, client_factory: Any = None) -> None:
+    def __init__(
+        self,
+        config: AzureMLConfig,
+        client_factory: Any = None,
+        *,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
         self._config = config
+        self._should_cancel = should_cancel
         if client_factory is None:
             from agentic_mlops.integrations.azure_ml_client import (  # noqa: PLC0415
                 DefaultAzureMLClientFactory,
@@ -387,9 +434,8 @@ class AzureMLEvaluationRunner:
         job_id = f"azure_eval_{uuid.uuid4().hex[:8]}"
         started_at = datetime.now(tz=UTC).isoformat()
 
-        eval_cfg: EvaluationConfig | None = None
-        if inp.evaluation_config_path:
-            eval_cfg = EvaluationConfig.from_yaml(inp.evaluation_config_path)
+        azure_name = None
+        status = "NotSubmitted"
 
         logger.info(
             "AzureMLEvaluationRunner starting",
@@ -397,6 +443,12 @@ class AzureMLEvaluationRunner:
         )
 
         try:
+            ensure_submission_ready(self._config.job.download_outputs, self._should_cancel)
+            eval_cfg = (
+                EvaluationConfig.from_yaml(inp.evaluation_config_path)
+                if inp.evaluation_config_path
+                else None
+            )
             ml_client = self._factory.create(self._config)
             job = self._build_job(inp, eval_cfg)
             submitted = ml_client.jobs.create_or_update(job)
@@ -404,42 +456,27 @@ class AzureMLEvaluationRunner:
 
             logger.info("Azure ML evaluation job submitted", extra={"azure_job_name": azure_name})
 
-            if self._config.job.stream_logs:
-                ml_client.jobs.stream(azure_name)
-                final = ml_client.jobs.get(azure_name)
-            else:
-                final = self._wait_for_completion(ml_client, azure_name)
-
+            status = "Submitted"
+            final = self._wait_for_completion(ml_client, azure_name)
+            status = final.status
             completed_at = datetime.now(tz=UTC).isoformat()
-
-            if final.status != "Completed":
-                return self._failed_output(
-                    job_id,
-                    azure_name,
-                    f"Azure ML job ended with status '{final.status}'",
-                    started_at,
-                    completed_at,
-                )
-
-            if self._config.job.download_outputs:
-                ml_client.jobs.download(
-                    azure_name,
-                    output_name=self._config.job.output_name,
-                    download_path=str(artifacts_dir),
-                )
-
-            metrics_path = self._find(artifacts_dir, "metrics.json")
-            if metrics_path is None:
-                return self._failed_output(
-                    job_id,
-                    azure_name,
-                    "metrics.json not found in downloaded outputs",
-                    started_at,
-                    completed_at,
-                )
-
-            metrics = metrics_from_json(json.loads(metrics_path.read_text(encoding="utf-8")))
-            eval_artifacts = self._collect_plot_artifacts(artifacts_dir)
+            if status != "Completed":
+                raise ValueError(f"Azure ML job ended with status '{status}'")
+            name = self._config.job.output_name
+            source = download_output(ml_client.jobs, azure_name, name, artifacts_dir)
+            expected = (
+                hash_file(Path(inp.weights_path)) if Path(inp.weights_path).is_file() else None
+            )
+            metrics = azure_metrics(source / "metrics.json")
+            receipt = worker_receipt(source, eval_cfg.device if eval_cfg else "cpu", expected)
+            verify_receipt_data(receipt, inp)
+            files = copy_outputs(
+                source,
+                artifacts_dir,
+                ("metrics.json", "azure_runtime.json"),
+                _EVAL_PLOTS,
+            )
+            eval_artifacts = [info["path"] for info in files.values()]
 
             policy = load_policy(inp)
             recommendation, passed_checks, failed_checks = evaluate_metrics_against_policy(
@@ -462,6 +499,14 @@ class AzureMLEvaluationRunner:
                 model_path=inp.weights_path,
                 started_at=started_at,
                 completed_at=completed_at,
+                metadata={
+                    "azure_job_name": azure_name,
+                    "azure_output_name": name,
+                    "dataset_input": staged_dataset(self._config.data.asset_uri, inp.dataset_path),
+                    **receipt,
+                    "files": files,
+                    "runtime": receipt,
+                },
             )
             self._write_output(output, artifacts_dir)
 
@@ -472,8 +517,10 @@ class AzureMLEvaluationRunner:
             return output
 
         except Exception as exc:
+            if isinstance(exc, AzureJobStopped):
+                status = exc.status
             logger.error("AzureMLEvaluationRunner failed", extra={"error": str(exc)})
-            return EvaluationOutput(
+            output = EvaluationOutput(
                 success=False,
                 message=str(exc),
                 mode=EvaluationMode.AZURE_EVAL,
@@ -482,7 +529,14 @@ class AzureMLEvaluationRunner:
                 started_at=started_at,
                 completed_at=datetime.now(tz=UTC).isoformat(),
                 errors=[str(exc)],
+                metadata={
+                    "job_id": job_id,
+                    "azure_job_name": azure_name,
+                    "azure_job_status": status,
+                },
             )
+            self._write_output(output, artifacts_dir)
+            return output
 
     # ── Job construction ───────────────────────────────────────────────────────
 
@@ -490,31 +544,39 @@ class AzureMLEvaluationRunner:
         from azure.ai.ml import Input, Output, command  # noqa: PLC0415
         from azure.ai.ml.constants import AssetTypes, InputOutputModes  # noqa: PLC0415
 
-        dataset_path = self._config.data.asset_uri or inp.dataset_path
+        dataset_path = staged_dataset(self._config.data.asset_uri, inp.dataset_path)
         input_mode = (
             InputOutputModes.RO_MOUNT
             if self._config.data.input_mode == "ro_mount"
             else InputOutputModes.DOWNLOAD
         )
         dataset_input = Input(type=AssetTypes.URI_FOLDER, path=dataset_path, mode=input_mode)
-        datayaml_input = Input(type=AssetTypes.URI_FILE, path=inp.data_yaml_path)
-        weights_input = Input(type=AssetTypes.URI_FILE, path=inp.weights_path)
+        datayaml_input = Input(type=AssetTypes.URI_FILE, path=file_input(inp.data_yaml_path))
+        weights_input = Input(type=AssetTypes.URI_FILE, path=file_input(inp.weights_path))
         eval_output = Output(type=AssetTypes.URI_FOLDER)
 
         imgsz = eval_cfg.imgsz if eval_cfg else 640
         batch = eval_cfg.batch if eval_cfg else 8
-        device = eval_cfg.device if eval_cfg else "cpu"
+        device = azure_device(eval_cfg.device if eval_cfg else "cpu")
+        split = eval_cfg.mode if eval_cfg else "val"
+        if split not in {"val", "test", "train"}:
+            raise ValueError(f"Unsupported Azure evaluation split: {split!r}")
+        name = output_port(self._config.job.output_name)
 
         code_dir = str(Path(__file__).parent.parent / "azure_jobs")
         cmd = (
             "python eval_yolo.py"
-            " --weights ${{inputs.weights}}"
-            " --dataset-path ${{inputs.dataset}}"
-            " --data-yaml ${{inputs.data_yaml}}"
+            ' --weights "${{inputs.weights}}"'
+            ' --dataset-path "${{inputs.dataset}}"'
+            ' --data-yaml "${{inputs.data_yaml}}"'
             f" --imgsz {imgsz}"
             f" --batch {batch}"
             f" --device {device}"
-            " --output-dir ${{outputs.eval_output}}"
+            f" --split {split}"
+            + digest_args(inp, weights=inp.weights_path)
+            + ' --output-dir "${{outputs.'
+            + name
+            + '}}"'
         )
 
         env = self._build_environment()
@@ -527,9 +589,10 @@ class AzureMLEvaluationRunner:
                 "data_yaml": datayaml_input,
                 "weights": weights_input,
             },
-            outputs={self._config.job.output_name: eval_output},
+            outputs={name: eval_output},
+            timeout=self._config.job.timeout_minutes * 60,
             environment=env,
-            compute=self._config.compute_name,
+            compute=self._config.evaluation_compute_name or self._config.compute_name,
             experiment_name=self._config.experiment_name,
             display_name="agentic-mlops-eval",
             tags=self._config.job.tags,
@@ -546,81 +609,15 @@ class AzureMLEvaluationRunner:
     # ── Polling ────────────────────────────────────────────────────────────────
 
     def _wait_for_completion(self, ml_client: Any, azure_name: str) -> Any:
-        deadline = time.monotonic() + self._config.job.timeout_minutes * 60
-        poll_interval = 30
-
-        while time.monotonic() < deadline:
-            job = ml_client.jobs.get(azure_name)
-            if job.status in _AZURE_TERMINAL_STATES:
-                return job
-            logger.info(
-                "Azure ML evaluation job polling",
-                extra={"azure_job_name": azure_name, "status": job.status},
-            )
-            remaining = deadline - time.monotonic()
-            time.sleep(min(poll_interval, max(0, remaining)))
-
-        logger.warning(
-            "Azure ML evaluation job timed out",
-            extra={
-                "azure_job_name": azure_name,
-                "timeout_minutes": self._config.job.timeout_minutes,
-            },
+        return wait_for_job(
+            ml_client.jobs,
+            azure_name,
+            seconds=self._config.job.timeout_minutes * 60,
+            stream=self._config.job.stream_logs,
+            should_cancel=self._should_cancel,
         )
-        try:
-            ml_client.jobs.cancel(azure_name)
-        except Exception:
-            pass
-        return ml_client.jobs.get(azure_name)
-
-    # ── Artifact helpers ───────────────────────────────────────────────────────
-
-    def _find(self, artifacts_dir: Path, filename: str) -> Path | None:
-        matches = list(artifacts_dir.rglob(filename))
-        return matches[0] if matches else None
-
-    def _collect_plot_artifacts(self, artifacts_dir: Path) -> list[str]:
-        candidate_artifacts = (
-            "confusion_matrix.png",
-            "confusion_matrix_normalized.png",
-            "BoxPR_curve.png",
-            "BoxF1_curve.png",
-            "BoxP_curve.png",
-            "BoxR_curve.png",
-            "PR_curve.png",
-            "F1_curve.png",
-        )
-        found: list[str] = []
-        for name in candidate_artifacts:
-            src = self._find(artifacts_dir, name)
-            if src is None:
-                continue
-            dst = artifacts_dir / name
-            if src != dst:
-                shutil.copy2(src, dst)
-            found.append(str(dst))
-        return found
 
     # ── Output helpers ─────────────────────────────────────────────────────────
-
-    def _failed_output(
-        self,
-        job_id: str,
-        azure_name: str | None,
-        message: str,
-        started_at: str | None,
-        completed_at: str | None,
-    ) -> EvaluationOutput:
-        return EvaluationOutput(
-            success=False,
-            message=message,
-            mode=EvaluationMode.AZURE_EVAL,
-            runner="azure-ml",
-            started_at=started_at,
-            completed_at=completed_at,
-            errors=[message],
-            metadata={"job_id": job_id, "azure_job_name": azure_name or ""},
-        )
 
     def _write_output(self, output: EvaluationOutput, artifacts_dir: Path) -> None:
         p = artifacts_dir / "evaluation_output.json"

@@ -29,7 +29,11 @@ from agentic_mlops.contracts.workflows import (
     MVPWorkflowStatus,
     MVPWorkflowStepResult,
 )
-from agentic_mlops.integrations.artifact_store import ArtifactStore, NoOpArtifactStore
+from agentic_mlops.integrations.artifact_store import (
+    ArtifactStore,
+    AzureBlobArtifactStore,
+    NoOpArtifactStore,
+)
 from agentic_mlops.integrations.mlflow_client import MLflowTrackingClientBase
 from agentic_mlops.integrations.model_registry import (
     AzureMLModelRegistryClient,
@@ -74,7 +78,7 @@ class MVPWorkflow:
         self._mlflow = mlflow_client
         self._mlflow_config = mlflow_config
         self._report_writer = ReportWriter()
-        self._artifact_store: ArtifactStore = artifact_store or NoOpArtifactStore()
+        self._artifact_store = artifact_store
         self._tracer: BaseTracer = tracer if tracer is not None else NoOpTracer()
 
     def _wire_tracer(self, agent: Any) -> Any:
@@ -89,9 +93,34 @@ class MVPWorkflow:
 
         # ── Resolve Azure ML runners/client up front (fail fast, before any step) ──
         try:
-            if inp.evaluation_config_path and EvaluationConfig.from_yaml(
+            if inp.dry_run and (
+                inp.training_runner in {"azure-ml", "azure-ml-pipeline"}
+                or inp.evaluation_runner == "azure-ml"
+                or (
+                    inp.register_approved_model and inp.registry_backend == RegistryBackend.AZURE_ML
+                )
+            ):
+                raise ValueError("Dry run cannot use Azure services.")
+            azure_config = (
+                AzureMLConfig.from_yaml(inp.azure_config_path)
+                if inp.azure_config_path and not inp.dry_run
+                else None
+            )
+            artifact_store = (
+                NoOpArtifactStore()
+                if inp.dry_run
+                else self._artifact_store
+                or (
+                    AzureBlobArtifactStore(azure_config)
+                    if azure_config and azure_config.storage.enabled
+                    else NoOpArtifactStore()
+                )
+            )
+            if (
                 inp.evaluation_config_path
-            ).operating_point is not None:
+                and EvaluationConfig.from_yaml(inp.evaluation_config_path).operating_point
+                is not None
+            ):
                 raise ValueError(
                     "Operating-point policy requires run-workflow with the model_decision step."
                 )
@@ -99,7 +128,7 @@ class MVPWorkflow:
             azure_train_runner = self._maybe_azure_train_runner(inp)
             azure_eval_runner = self._maybe_azure_eval_runner(inp)
             azure_registry_client = self._maybe_azure_registry_client(inp)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             return self._fail(output_dir, steps, all_artifacts, str(exc), None)
 
         # ── Create parent MLflow run ──────────────────────────────────────────
@@ -213,8 +242,14 @@ class MVPWorkflow:
                 steps.append(step)
                 all_artifacts.extend(result.artifacts)
 
-            self._artifact_store.upload_directory(train_dir, "training")
-            self._artifact_store.upload_directory(eval_dir, "evaluation")
+            try:
+                self._report_writer.write_evaluation_report(eval_result, eval_dir)
+                artifact_store.upload_directory(train_dir, "training")
+                artifact_store.upload_directory(eval_dir, "evaluation")
+            except Exception as exc:
+                return self._exception_fail(
+                    output_dir, steps, all_artifacts, "pipeline artifact sync", exc, mlflow_run_id
+                )
             if not train_result.success:
                 return self._fail(
                     output_dir,
@@ -235,12 +270,12 @@ class MVPWorkflow:
             # ── Step 2: Training (single CommandJob) ──────────────────────────
             try:
                 cfg = TrainingConfig.from_yaml(inp.training_config_path)
-                if inp.training_runner == "local-yolo":
+                if inp.dry_run and inp.training_runner != "local-yolo":
+                    cfg.mode = TrainingMode.LOCAL_DRY_RUN
+                elif inp.training_runner == "local-yolo":
                     cfg.mode = TrainingMode.LOCAL_TRAIN
                 elif inp.training_runner == "azure-ml":
                     cfg.mode = TrainingMode.AZURE_TRAIN
-                elif inp.dry_run:
-                    cfg.mode = TrainingMode.LOCAL_DRY_RUN
                 train_agent = train_factory(train_dir)
                 train_result = self._wire_tracer(train_agent).run_traced(
                     TrainingInput(
@@ -259,7 +294,7 @@ class MVPWorkflow:
                 )
                 steps.append(step)
                 all_artifacts.extend(train_result.artifacts)
-                self._artifact_store.upload_directory(train_dir, "training")
+                artifact_store.upload_directory(train_dir, "training")
                 if not train_result.success:
                     return self._fail(
                         output_dir, steps, all_artifacts, "Training failed.", mlflow_run_id
@@ -301,7 +336,7 @@ class MVPWorkflow:
                 )
                 steps.append(step)
                 all_artifacts.extend(eval_result.artifacts)
-                self._artifact_store.upload_directory(eval_dir, "evaluation")
+                artifact_store.upload_directory(eval_dir, "evaluation")
                 if not eval_result.success:
                     return self._fail(
                         output_dir, steps, all_artifacts, "Evaluation failed.", mlflow_run_id
